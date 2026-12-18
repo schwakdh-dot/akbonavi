@@ -124,6 +124,9 @@ function Tracker(songs, opts) {
     gapsAfter.push(add({ kind: 'gap', label: si < songs.length - 1 ? '곡 사이' : '끝', song: -1 }));
   });
   const N = st.length;
+  // which states are sung: from the sheet (block.lyrics), else by the section name
+  const NOLYR = /^(INT|간주|OUT|전주|인트로|아웃트로|반주|후주|INTRO|OUTRO|INTER)/i;
+  const lyr = st.map(x => x.kind === 'beat' && (songs[x.song].form[x.block].lyrics ?? !NOLYR.test(x.label)));
   const T = st.map(s => s.kind === 'beat' ? chordVec(s.chord) : null);
   const isGap = st.map(s => s.kind === 'gap');
   const pstay = st.map(s => s.kind === 'beat' ? 1 - 1 / s.dwell : 0);
@@ -146,6 +149,7 @@ function Tracker(songs, opts) {
       const Lm = Lst - 4 * K; edges.push([Lm, nb.first, L(1 - pstay[Lm]) + L(0.20)], [Lst, Lst - 4 * K + 1, a + L(0.08)]);
     } else if (sameNext) {
       edges.push([Lst, nb.first, a + L(0.92)], [Lst, b.first, a + L(chorus ? 0.06 : 0.01)]);
+      const nnb = blocks[k + 2]; if (nnb && nnb.song === b.song) edges.push([Lst, nnb.first, a + L(0.003)]); // a section skipped
       if (chorus && toInter) { const Lm = Lst - 4 * K; edges.push([Lm, nb.first, L(1 - pstay[Lm]) + L(0.25)]); }
       edges.push([Lst, Lst - 4 * K + 1, a + L(0.10)]);
     } else {
@@ -174,7 +178,7 @@ function Tracker(songs, opts) {
   let envSorted = [], envNorm = 1, lastNormT = -1;
   const B = { P: 0, base: 0, next: 0 };
   let cur = null, song = null, counted = 0, cand = null, cnt = 0, gcnt = 0, lastSong = opts.startSong ? opts.startSong - 1 : null, cpos = 0, ct = 0, ctime = 0;
-  let hold = 0, silentRun = 0, heardMusic = false, musicLvl = 0, qcnt = 0, stopped = null, lastJump = -99, ahead = 0, behind = 0, hist = [], prevBt = null, ext = {}, pend = null;
+  let beatNo = 0, lastBack = -99, hold = 0, silentRun = 0, heardMusic = false, musicLvl = 0, qcnt = 0, stopped = null, lastJump = -99, ahead = 0, behind = 0, hist = [], prevBt = null, ext = {}, pend = null;
   const chromaLog = []; // [t, X]
   const rmsHist = []; let rmsRef = 0.1;
   const events = [];
@@ -201,10 +205,30 @@ function Tracker(songs, opts) {
     if (!n && chromaLog.length) { const x = chromaLog[chromaLog.length - 1][1]; for (let j = 0; j < 12; j++) v[j] = x[j]; }
     let s = 0; for (const x of v) s += x * x; s = Math.sqrt(s) + 1e-9; for (let j = 0; j < 12; j++) v[j] /= s; return v;
   }
+  const NOLYR2 = /^(INT|간주|OUT|전주|인트로|아웃트로|반주|후주|INTRO|OUTRO|INTER)/i;
+  const blkLyr = b => { if (!b) return false; const [si, bi] = b.split(':').map(Number); const f = songs[si].form[bi]; return f.lyrics ?? !NOLYR2.test(f.label); };
   const blk = o => (o == null || o < 0 || o >= ordInfo.length) ? null : blkKey(ordInfo[o]);
   const nextBlk = b => { const [s, k] = b.split(':').map(Number); const nb = s + ':' + (k + 1); return nb in blkStart ? nb : null; };
   const prevBlk = b => { const [s, k] = b.split(':').map(Number); const pb = s + ':' + (k - 1); return pb in blkStart ? pb : null; };
 
+  // singing detector (score per ~1 s patch): calibrated on this performance, only once both sung and instrumental parts were heard
+  const WV = opts.vocalWeight ?? 0.3, vHist = [], vRecent = [];
+  let pSing = 0.5, vConf = 0, pNow = 0.5, singRun = 0, quietRun = 0; const pHist = [];
+  this.onVocal = function (t, score) {
+    const v = Math.log10(Math.max(score, 1e-4));
+    vRecent.push(v); if (vRecent.length > 4) vRecent.shift();
+    if (cur !== null || heardMusic) { vHist.push(v); if (vHist.length > 130) vHist.shift(); }
+    if (vHist.length < 20) return;
+    const so = vHist.slice().sort((a, b) => a - b), p20 = so[Math.floor(so.length * 0.2)], p80 = so[Math.floor(so.length * 0.8)];
+    const spread = p80 - p20, vs = vRecent.reduce((a, b) => a + b, 0) / vRecent.length;
+    vConf = Math.max(0, Math.min(1, (spread - 0.6) / 0.6));
+    pSing = 1 / (1 + Math.exp(-(vs - (p20 + p80) / 2) / Math.max(0.1, spread / 4)));
+    const v2 = vRecent.slice(-2).reduce((a, b) => a + b, 0) / Math.min(2, vRecent.length);
+    pNow = 1 / (1 + Math.exp(-(v2 - (p20 + p80) / 2) / Math.max(0.1, spread / 4)));
+    pHist.push(pNow); if (pHist.length > 6) pHist.shift(); // last ~3 s: a breath between lines is not the end of singing
+    singRun = pHist.filter(p => p > 0.6).length; quietRun = pHist.filter(p => p < 0.4).length;
+    self.vocal = { pSing, pNow, vConf };
+  };
   this.onOnset = function (t, v) {
     env.push([t, v]); if (env.length > 3000) env.splice(0, env.length - 3000);
     if (t - lastNormT > 1) { // running 99th percentile of the last ~35 s
@@ -228,9 +252,11 @@ function Tracker(songs, opts) {
     for (let i = 0; i < N; i++) nw[i] = alpha[i] + lstay[i];
     for (let i = 0; i < N - 1; i++) { const a = alpha[i] + ladv[i]; if (a > -Infinity) nw[i + 1] = lae(nw[i + 1], a); }
     for (const [a, b, l] of edges) nw[b] = lae(nw[b], alpha[a] + l);
+    const vMin = Math.min(0.5 * (1 - pNow), pNow);
     let mx = -Infinity, arg = 0;
     for (let i = 0; i < N; i++) {
       let D = isGap[i] ? (loud ? GAPC : 0.02) : 1 - dot(T[i], X) + (loud ? 0 : 0.6);
+      if (vConf > 0) D += WV * vConf * ((lyr[i] ? 0.5 * (1 - pNow) : pNow) - vMin); // singing heard vs. sung bar (relative: never favours silence)
       nw[i] += -BETA * D; if (nw[i] > mx) { mx = nw[i]; arg = i; }
     }
     let lse = -Infinity; for (let i = 0; i < N; i++) lse = lae(lse, nw[i]);
@@ -280,7 +306,7 @@ function Tracker(songs, opts) {
     }
     beatUpdate(t);
     if (t >= B.next - 1e-9 && B.next > counted + 0.5 * B.P) {
-      counted = B.next; let stepN = 1; (self.beats = self.beats || []).push(B.next);
+      counted = B.next; let stepN = 1; beatNo++; (self.beats = self.beats || []).push(B.next);
       if (prevBt !== null) { hist.push([cur, beatChroma(prevBt, t)]); if (hist.length > 8) hist.shift(); }
       prevBt = t;
       if (hist.length >= 6) {
@@ -306,7 +332,7 @@ function Tracker(songs, opts) {
       const otherSong = ordInfo[tgt].song !== song, otherBlk = blk(tgt) !== cb;
       if (Math.abs(tgt - cur) > 5 || otherSong) {
         if (typeof cand === 'number' && tgt >= cand - 2 && tgt <= cand + 8 + (t - ctime) / B.P) cnt++; else { cand = tgt; ctime = t; cnt = 1; }
-        let need = 22, offForm = false;
+        let need = 22, offForm = false, voiceSays = false;
         if (otherBlk) {
           const nearEnd = cur >= blkEnd[cb] - 8, nearStart = cur <= blkStart[cb] + 3;
           const nb = nextBlk(cb), intoNext = nb && blk(tgt) === nb && tgt <= blkStart[nb] + 8 && cur >= blkEnd[cb] - 16;
@@ -317,6 +343,12 @@ function Tracker(songs, opts) {
                : onForm ? (otherSong ? 30 : 22)
                : 64;                                              // off the form (repeat a verse, skip a section): ~6 s and clear chords
           if (!onForm) offForm = true;
+          // what the singing says: a sung section needs a voice, an instrumental one needs none
+          if (vConf > 0.3) {
+            const tL = blkLyr(tb2), cL = blkLyr(cb);
+            if (tL && !cL) { if (singRun >= 4) { need = 22; voiceSays = true; } else if (quietRun >= 4 && tb2 !== nb) need = Infinity; }       // into a sung part: quickly if singing goes on over an instrumental bar; never back or off the form while nobody sings
+            if (!tL && cL) { if (quietRun >= 5) { need = 22; voiceSays = true; } else if (singRun >= 3 && tb2 !== nb) need = Infinity; } // into an instrumental part: quickly if the singing has stopped; never back or off the form while someone sings
+          }
         } else if (tgt < cur - 4) need = 30;             // inside a section the band never goes back: if we are ahead, wait for the band instead (below)
         else if (Math.abs(tgt - cur) > 4) need = 30;   // a jump of more than a bar inside a section must hold ~3 s
         if (t - lastJump < 3) need = Math.max(need, 40);  // just moved: settle a moment, so it doesn't flicker
@@ -329,7 +361,8 @@ function Tracker(songs, opts) {
           for (let k = -7; k <= 0; k++) { const a = cur + k, b = tgt + k; if (a >= 0 && b >= 0) { same += dot(TT[a], TT[b]); n++; } }
           const lookAlike = n && same / n > 0.9;
           const margin = offForm ? 0.08 : Math.abs(d) > 4 ? 0.06 : 0.03;
-          if (lookAlike || sc(d) < sc(0) + margin) { fits = false; cand = null; cnt = 0; }
+          // when the singing tells the two apart, same-sounding chords are no reason to stay
+          if (voiceSays ? sc(d) < sc(0) - 0.1 : (lookAlike || sc(d) < sc(0) + margin)) { fits = false; cand = null; cnt = 0; }
         }
         if (cnt >= need && fits && !otherBlk && tgt < cur) {
           // ahead of the band inside a section: don't jump back, hold on the current bar until the band catches up

@@ -191,6 +191,7 @@ h2{font-size:17px;margin:0;line-height:1.3}
     <button class="btn sec" id="from2">2곡부터</button>
     <button class="btn sec" id="logBtn">기록</button>
     <span class="meta" id="micState">마이크 꺼짐</span>
+    <span class="meta" id="vocState"></span>
   </div>
   <div id="logBox" hidden><div class="box">
     <h2>연주 기록</h2>
@@ -428,7 +429,7 @@ function startHost() {
   openRoom(); keepAwake(); resetEngine();
 }
 function resetEngine() {
-  const sr = ctx ? ctx.sampleRate : 48000;
+  const sr = ctx ? ctx.sampleRate : 48000; samplesIn = 0;
   tracker = new E.Tracker(FORMS.map((f, i) => ({ bpm: SONGS[i].bpm, bars: SONGS[i].bars, form: f })), startSong ? { startSong } : {});
   feats = new E.Features(sr, (t, v) => tracker.onOnset(t, v), (t, X, rms) => { rmsAvg = 0.95 * rmsAvg + 0.05 * rms; const p = tracker.onChroma(t, X, rms); logFrame(t, p, rms); if (window.__dbg) window.__dbg.push([+t.toFixed(3), ctx ? +ctx.currentTime.toFixed(3) : 0, tracker.raw, p.playing ? [p.song, p.block, p.bar] : null]); onPos(p); });
   seenEv = 0; lastLogKey = ''; if (stream) logLines.push(`--- ${startSong ? '2곡부터' : '처음부터'} 듣기 (${new Date().toLocaleTimeString('ko-KR')}) ---`);
@@ -443,8 +444,9 @@ function logFrame(t, p, rms) {
   for (let i = seenEv; i < ev.length; i++) logLines.push(`${mmss(ev[i][0])}  ★ ${ev[i][1]} · ${ev[i][2]}`);
   const key = p.playing ? `${p.song}:${p.block}:${p.bar}` : 'stop';
   if (key === lastLogKey) return; lastLogKey = key;
-  const r = tracker.raw, db = Math.round(20 * Math.log10(rms + 1e-6));
-  logLines.push(`${mmss(t)}  화면 ${p.playing ? posTxt(p.song, p.block, p.bar) : '대기'}  |  소리 ${r ? posTxt(r[0], r[1], r[2]) : '연주 없음'}  |  ${db}dB`);
+  const r = tracker.raw, db = Math.round(20 * Math.log10(rms + 1e-6)), vc = tracker.vocal;
+  const sing = !vc || vc.vConf < 0.3 ? '노래 ?' : vc.pNow > 0.6 ? '노래 O' : vc.pNow < 0.4 ? '노래 X' : '노래 ~';
+  logLines.push(`${mmss(t)}  화면 ${p.playing ? posTxt(p.song, p.block, p.bar) : '대기'}  |  소리 ${r ? posTxt(r[0], r[1], r[2]) : '연주 없음'}  |  ${sing}  |  ${db}dB`);
   if (logLines.length > 3000) logLines.splice(0, 500);
 }
 $('logBtn').addEventListener('click', () => { $('logText').value = logLines.join('\n') || '아직 기록이 없어요. 「듣기 시작」 후에 쌓여요.'; $('logBox').hidden = false; });
@@ -468,15 +470,24 @@ async function startMic() {
   const src = ctx.createMediaStreamSource(stream);
   proc = ctx.createScriptProcessor(1024, 1, 1);
   const mute = ctx.createGain(); mute.gain.value = 0;
-  proc.onaudioprocess = e => { if (feats) feats.push(e.inputBuffer.getChannelData(0)); };
+  proc.onaudioprocess = e => { const x = e.inputBuffer.getChannelData(0); if (vocal && tracker) vocal.push(x, samplesIn / ctx.sampleRate); samplesIn += x.length; if (feats) feats.push(x); };
   src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
   resetEngine();
+  startVocal();
   return true;
+}
+// singing detector: loads beside the tracker; until it is ready the tracker works on chords and beat alone
+let vocal = null, samplesIn = 0;
+async function startVocal() {
+  if (vocal) return;
+  $('vocState').textContent = '노래 감지 준비 중';
+  try { const m = await import('./vocal.js'); vocal = await m.createVocal(ctx.sampleRate, (t, sc) => { if (tracker) tracker.onVocal(t, sc); }); $('vocState').textContent = '노래 감지 켜짐'; }
+  catch (e) { console.warn(e); $('vocState').textContent = '노래 감지 못 켬'; }
 }
 function stopMic() {
   if (proc) { proc.disconnect(); proc.onaudioprocess = null; proc = null; }
   if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
-  if (ctx) { ctx.close(); ctx = null; }
+  if (ctx) { ctx.close(); ctx = null; } vocal = null; $('vocState').textContent = '';
   S = { k: 'idle', si: S.si }; draw(); broadcast(true);
 }
 $('listen').addEventListener('click', async () => {

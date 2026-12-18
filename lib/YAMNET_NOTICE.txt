@@ -1,0 +1,3 @@
+yamnet.tflite: YAMNet audio event classifier by Google (tensorflow/models, research/audioset/yamnet),
+licensed under the Apache License 2.0. Used here only for its "Singing" score.
+LiteRT.js (lib/litert/): Google LiteRT web runtime (@litertjs/core 2.6.0), Apache License 2.0.
