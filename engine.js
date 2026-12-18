@@ -145,7 +145,7 @@ function Tracker(songs, opts) {
       for (const back of [3, 5]) if (b.bars.length > back) edges.push([Lst, Lst - 4 * K * back + 1, a + L(0.02)]);
       const Lm = Lst - 4 * K; edges.push([Lm, nb.first, L(1 - pstay[Lm]) + L(0.20)], [Lst, Lst - 4 * K + 1, a + L(0.08)]);
     } else if (sameNext) {
-      edges.push([Lst, nb.first, a + L(0.92)], [Lst, b.first, a + L(0.06)]);
+      edges.push([Lst, nb.first, a + L(0.92)], [Lst, b.first, a + L(chorus ? 0.06 : 0.01)]);
       if (chorus && toInter) { const Lm = Lst - 4 * K; edges.push([Lm, nb.first, L(1 - pstay[Lm]) + L(0.25)]); }
       edges.push([Lst, Lst - 4 * K + 1, a + L(0.10)]);
     } else {
@@ -306,11 +306,17 @@ function Tracker(songs, opts) {
       const otherSong = ordInfo[tgt].song !== song, otherBlk = blk(tgt) !== cb;
       if (Math.abs(tgt - cur) > 5 || otherSong) {
         if (typeof cand === 'number' && tgt >= cand - 2 && tgt <= cand + 8 + (t - ctime) / B.P) cnt++; else { cand = tgt; ctime = t; cnt = 1; }
-        let need = 22;
+        let need = 22, offForm = false;
         if (otherBlk) {
           const nearEnd = cur >= blkEnd[cb] - 8, nearStart = cur <= blkStart[cb] + 3;
           const nb = nextBlk(cb), intoNext = nb && blk(tgt) === nb && tgt <= blkStart[nb] + 8 && cur >= blkEnd[cb] - 16;
-          need = (nearEnd || nearStart || intoNext) ? (otherSong ? 30 : 22) : 64; // mid-section: only if it keeps saying so for ~6 s
+          // the written form decides what is likely: the next section, or back to the one we just left (entered too early)
+          const tb2 = blk(tgt), pb = prevBlk(cb);
+          const onForm = otherSong || tb2 === nb || (tb2 === pb && nearStart);
+          need = !(nearEnd || nearStart || intoNext) ? 64          // mid-section: only if it keeps saying so for ~6 s
+               : onForm ? (otherSong ? 30 : 22)
+               : 64;                                              // off the form (repeat a verse, skip a section): ~6 s and clear chords
+          if (!onForm) offForm = true;
         } else if (tgt < cur - 4) need = 30;             // inside a section the band never goes back: if we are ahead, wait for the band instead (below)
         else if (Math.abs(tgt - cur) > 4) need = 30;   // a jump of more than a bar inside a section must hold ~3 s
         if (t - lastJump < 3) need = Math.max(need, 40);  // just moved: settle a moment, so it doesn't flicker
@@ -322,7 +328,7 @@ function Tracker(songs, opts) {
           let same = 0, n = 0;
           for (let k = -7; k <= 0; k++) { const a = cur + k, b = tgt + k; if (a >= 0 && b >= 0) { same += dot(TT[a], TT[b]); n++; } }
           const lookAlike = n && same / n > 0.9;
-          const margin = Math.abs(d) > 4 ? 0.06 : 0.03;
+          const margin = offForm ? 0.08 : Math.abs(d) > 4 ? 0.06 : 0.03;
           if (lookAlike || sc(d) < sc(0) + margin) { fits = false; cand = null; cnt = 0; }
         }
         if (cnt >= need && fits && !otherBlk && tgt < cur) {
