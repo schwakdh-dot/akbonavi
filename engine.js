@@ -174,7 +174,7 @@ function Tracker(songs, opts) {
   let envSorted = [], envNorm = 1, lastNormT = -1;
   const B = { P: 0, base: 0, next: 0 };
   let cur = null, song = null, counted = 0, cand = null, cnt = 0, gcnt = 0, lastSong = opts.startSong ? opts.startSong - 1 : null, cpos = 0, ct = 0, ctime = 0;
-  let ahead = 0, behind = 0, hist = [], prevBt = null, ext = {}, pend = null;
+  let lastJump = -99, ahead = 0, behind = 0, hist = [], prevBt = null, ext = {}, pend = null;
   const chromaLog = []; // [t, X]
   const rmsHist = []; let rmsRef = 0.1;
   const events = [];
@@ -234,16 +234,18 @@ function Tracker(songs, opts) {
     alpha = nw;
     const s = st[arg]; self.raw = s.kind==='beat' ? [s.song,s.block,s.bar] : null;
     // 2) display: locked to the band's beat
-    step(t, s, arg);
+    step(t, s, arg, loud);
     return self.position();
   };
   function lae(a, b) { if (a === -Infinity) return b; if (b === -Infinity) return a; return a > b ? a + Math.log1p(Math.exp(b - a)) : b + Math.log1p(Math.exp(a - b)); }
 
-  function step(t, s, arg) {
+  function step(t, s, arg, loud) {
     if (s.kind !== 'beat') {
-      gcnt++;
+      // mid-song, while the band is still sounding, unclear chords are not a stop: keep going with the beat
+      if (loud && cur !== null && song !== null && cur - songFirst[song] >= 32 && cur < songLast[song] - 8) gcnt = Math.max(0, gcnt - 1); else gcnt++;
       // stopped: a song counts as played only if it got past its first 8 bars (else it was a false start)
-      if (!(cur !== null && gcnt < 25)) { if (song !== null && cur - songFirst[song] >= 32) lastSong = song; cur = null; song = null; }
+      const midSong = cur !== null && song !== null && cur - songFirst[song] >= 32 && cur < songLast[song] - 8;
+      if (!(cur !== null && gcnt < (midSong ? 65 : 25))) { if (cur !== null) events.push([t, '멈춤 (소리 끊김)', ordInfo[cur].label]); if (song !== null && cur - songFirst[song] >= 32) lastSong = song; cur = null; song = null; }
       if (cur === null) return;
     } else gcnt = 0;
     if (cur === null) {
@@ -288,15 +290,16 @@ function Tracker(songs, opts) {
           const nearEnd = cur >= blkEnd[cb] - 8, nearStart = cur <= blkStart[cb] + 3;
           const nb = nextBlk(cb), intoNext = nb && blk(tgt) === nb && tgt <= blkStart[nb] + 8 && cur >= blkEnd[cb] - 16;
           need = (nearEnd || nearStart || intoNext) ? (otherSong ? 30 : 22) : 64; // mid-section: only if it keeps saying so for ~6 s
-        }
-        // the jump must also fit the chords of the last few beats better than where we are now
-        let fits = true;
-        if (cnt >= need && !otherSong && hist.length >= 4) {
+        } else if (tgt < cur) need = 64;                // inside a section the band never goes back: only if it keeps saying so for ~6 s
+        if (t - lastJump < 5) need = Math.max(need, 64); // just moved: settle first, no back-and-forth
+        // the jump must also fit the chords of the last beats (heard since the last move) better than where we are now
+        let fits = !otherSong ? hist.length >= 6 : true;
+        if (cnt >= need && !otherSong && fits) {
           const d = tgt - cur, sc = dl => { let v = 0; for (const [c, x] of hist) { const o = c + dl; v += (o >= songFirst[song] && o <= songLast[song]) ? dot(TT[o], x) : -0.2; } return v / hist.length; };
-          if (sc(d) < sc(0) + 0.02) { fits = false; cand = null; cnt = 0; }
+          if (sc(d) < sc(0) + 0.03) { fits = false; cand = null; cnt = 0; }
         }
         if (cnt >= need && fits) {
-          cur = tgt; cand = null; cnt = 0; hist = [];
+          cur = tgt; cand = null; cnt = 0; hist = []; lastJump = t;
           if (otherSong) { song = ordInfo[tgt].song; beatReset(t, 60 / songs[song].bpm); counted = t; }
           events.push([t, '위치 다시 잡음', ordInfo[cur].label]);
         }
