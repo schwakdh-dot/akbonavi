@@ -178,9 +178,10 @@ function Tracker(songs, opts) {
   let envSorted = [], envNorm = 1, lastNormT = -1;
   const B = { P: 0, base: 0, next: 0 };
   let cur = null, song = null, counted = 0, cand = null, cnt = 0, gcnt = 0, lastSong = opts.startSong ? opts.startSong - 1 : null, cpos = 0, ct = 0, ctime = 0;
-  let beatNo = 0, lastBack = -99, hold = 0, silentRun = 0, heardMusic = false, musicLvl = 0, qcnt = 0, stopped = null, lastJump = -99, ahead = 0, behind = 0, hist = [], prevBt = null, ext = {}, pend = null;
+  const lvlHist = [];
+  let idleFrames = 0, beatNo = 0, lastBack = -99, hold = 0, silentRun = 0, heardMusic = false, musicLvl = 0, qcnt = 0, stopped = null, lastJump = -99, ahead = 0, behind = 0, hist = [], prevBt = null, ext = {}, pend = null;
   const chromaLog = []; // [t, X]
-  const rmsHist = []; let rmsRef = 0.1;
+  const rmsHist = []; let rmsRef = 0.1, rmsFloor = 0.025;
   const events = [];
   const self = this;
 
@@ -241,9 +242,16 @@ function Tracker(songs, opts) {
     chromaLog.push([t, X]); if (chromaLog.length > 400) chromaLog.shift();
     // loud/quiet threshold adapts to the room: a fraction of the recent loud level
     rmsHist.push(rms); if (rmsHist.length > 650) rmsHist.shift();
-    if (rmsHist.length % 20 === 1) { const so = rmsHist.slice().sort((a, b) => a - b); rmsRef = so[Math.floor(so.length * 0.9)]; }
-    const loud = rms > Math.max(1e-4, (opts.loudFrac || 0.2) * rmsRef);
+    if (rmsHist.length % 20 === 1) { const so = rmsHist.slice().sort((a, b) => a - b); rmsRef = so[Math.floor(so.length * 0.9)]; rmsFloor = so[Math.floor(so.length * 0.1)]; }
+    // sound counts as music when it is well above the room's own noise, even if something louder was heard earlier
+    let loud = rms > Math.max(1e-4, Math.min((opts.loudFrac || 0.2) * rmsRef, 4 * rmsFloor));
     // a silence right after music (pause, break): hold the HMM where it is for up to 30 s, so it resumes in place
+    // music level: the loud end of what was heard while following a song (last ~20 s of it); forgotten after a long stop,
+    // so a quieter next song (phone farther away, softer band) is judged on its own level
+    if (cur !== null) { lvlHist.push(rms); if (lvlHist.length > 215) lvlHist.shift(); idleFrames = 0; }
+    else if (++idleFrames > 86 && lvlHist.length) lvlHist.length = 0;
+    if (lvlHist.length >= 30) { if (lvlHist.length % 10 === 0) { const so = lvlHist.slice().sort((a, b) => a - b); musicLvl = so[Math.floor(so.length * 0.85)]; } }
+    else musicLvl = 0;
     const silent = musicLvl > 0 && rms < 0.25 * musicLvl;
     silentRun = silent ? silentRun + 1 : 0;
     if (silent && silentRun < 323 && heardMusic) { step(t, { kind: 'gap' }, -1, false, rms); return self.position(); }
@@ -271,9 +279,8 @@ function Tracker(songs, opts) {
 
   function step(t, s, arg, loud, rms) {
     // the music's own level while playing; when the sound falls far below it for ~2.5 s the band has stopped
-    if (cur !== null && rms > 0.5 * musicLvl) { musicLvl = 0.98 * musicLvl + 0.02 * rms; heardMusic = true; }
-    if (cur === null) musicLvl = Math.max(musicLvl, rms);
-    const quiet = rms < 0.25 * musicLvl;
+    if (cur !== null) heardMusic = true;
+    const quiet = musicLvl > 0 && rms < 0.25 * musicLvl;
     qcnt = quiet ? qcnt + 1 : 0;
     if (cur !== null && qcnt >= 16) {
       events.push([t, '멈춤 (소리 끊김)', ordInfo[cur].label]);
@@ -281,7 +288,7 @@ function Tracker(songs, opts) {
       stopped = { ord: cur, song, t, P: B.P }; cur = null; song = null; gcnt = 0; cand = null; cnt = 0;
       return;
     }
-    loud = rms >= 0.5 * musicLvl;
+    if (musicLvl > 0) loud = rms >= 0.5 * musicLvl;
     if (s.kind !== 'beat') {
       // mid-song, while the band is still sounding, unclear chords are not a stop: keep going with the beat
       if (loud && cur !== null && song !== null && cur - songFirst[song] >= 32 && cur < songLast[song] - 8) gcnt = Math.max(0, gcnt - 1); else gcnt++;
@@ -291,7 +298,6 @@ function Tracker(songs, opts) {
       if (cur === null) return;
     } else gcnt = 0;
     if (cur === null) {
-      if (quiet) { cand = null; cnt = 0; return; } // nothing to start on in silence
       const raw = ordl[arg];
       // the song just ended: its fading tail is not a new start of the same song
       if (stopped && stopped.song === s.song && stopped.ord >= songLast[s.song] - 8 && t - stopped.t < 10) { cand = null; cnt = 0; return; }
