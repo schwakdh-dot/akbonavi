@@ -1,5 +1,5 @@
 // keeps the app usable offline after the first visit (room connection still needs the internet)
-const V = 'akbonavi-v4';
+const V = 'akbonavi-v5';
 const FILES = ['./', 'index.html', 'engine.js', 'songs.js', 'manifest.json', 'icon-192.png', 'icon-512.png', 'pretendard.woff2', 'lib/pdf.min.js', 'lib/pdf.worker.min.js', 'lib/peerjs.min.js', 'lib/qrcode.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });

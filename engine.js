@@ -283,20 +283,25 @@ function Tracker(songs, opts) {
         for (let j = blkStart[cb]; j <= blkEnd[cb]; j++) if (ordInfo[j].bar === ordInfo[tgt].bar && ordInfo[j].beat === ordInfo[tgt].beat) { tgt = j; break; }
       }
       const otherSong = ordInfo[tgt].song !== song, otherBlk = blk(tgt) !== cb;
-      if (Math.abs(tgt - cur) > 8 || otherSong) {
+      if (Math.abs(tgt - cur) > 5 || otherSong) {
         if (typeof cand === 'number' && tgt >= cand - 2 && tgt <= cand + 8 + (t - ctime) / B.P) cnt++; else { cand = tgt; ctime = t; cnt = 1; }
         let need = 22;
         if (otherBlk) {
           const nearEnd = cur >= blkEnd[cb] - 8, nearStart = cur <= blkStart[cb] + 3;
           const nb = nextBlk(cb), intoNext = nb && blk(tgt) === nb && tgt <= blkStart[nb] + 8 && cur >= blkEnd[cb] - 16;
           need = (nearEnd || nearStart || intoNext) ? (otherSong ? 30 : 22) : 64; // mid-section: only if it keeps saying so for ~6 s
-        } else if (tgt < cur) need = 64;                // inside a section the band never goes back: only if it keeps saying so for ~6 s
-        if (t - lastJump < 5) need = Math.max(need, 64); // just moved: settle first, no back-and-forth
-        // the jump must also fit the chords of the last beats (heard since the last move) better than where we are now
+        } else if (Math.abs(tgt - cur) > 4) need = 30;   // a jump of more than a bar inside a section must hold ~3 s
+        if (t - lastJump < 3) need = Math.max(need, 40);  // just moved: settle a moment, so it doesn't flicker
+        // the jump must also fit the chords of the last beats (heard since the last move) clearly better than where we are now
         let fits = !otherSong ? hist.length >= 6 : true;
         if (cnt >= need && !otherSong && fits) {
           const d = tgt - cur, sc = dl => { let v = 0; for (const [c, x] of hist) { const o = c + dl; v += (o >= songFirst[song] && o <= songLast[song]) ? dot(TT[o], x) : -0.2; } return v / hist.length; };
-          if (sc(d) < sc(0) + 0.03) { fits = false; cand = null; cnt = 0; }
+          // look-alike places (e.g. bar 1 and bar 5 of a verse with the same chords) can't be told apart by sound: keep following the beat
+          let same = 0, n = 0;
+          for (let k = -7; k <= 0; k++) { const a = cur + k, b = tgt + k; if (a >= 0 && b >= 0) { same += dot(TT[a], TT[b]); n++; } }
+          const lookAlike = n && same / n > 0.9;
+          const margin = Math.abs(d) > 4 ? 0.06 : 0.03;
+          if (lookAlike || sc(d) < sc(0) + margin) { fits = false; cand = null; cnt = 0; }
         }
         if (cnt >= need && fits) {
           cur = tgt; cand = null; cnt = 0; hist = []; lastJump = t;
@@ -341,6 +346,7 @@ function Tracker(songs, opts) {
   this.events = events;
   this.blocks = blocks;
   this.start = function () { opts.startNow = true; };
+  this._shift = function (d) { if (cur !== null) { cur = Math.min(Math.max(cur + d, songFirst[song]), songLast[song]); hist = []; } }; // test only
 }
 
 root.NaviEngine = { Features, Tracker, chordVec };
