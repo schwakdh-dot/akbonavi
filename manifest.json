@@ -1,0 +1,14 @@
+{
+  "name": "악보내비",
+  "short_name": "악보내비",
+  "description": "밴드 연주를 듣고 악보의 현재 마디를 표시하는 앱 (시제품)",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

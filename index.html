@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>악보내비</title>
+<style>
+@font-face{font-family:'Pretendard';src:url(pretendard.woff2) format('woff2');font-weight:45 920;font-display:swap}
+:root{color-scheme:light;--bg:#fff;--panel:#f2f2f7;--line:#e5e5ea;--ink:#1c1c1e;--sub:#6e6e73;--blue:#0071e3;--done:#e9e9ee;--orange:#c46a00;--red:#d70015}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'Pretendard',-apple-system,system-ui,sans-serif;overflow-x:clip}
+button{font:inherit;cursor:pointer;color:inherit}
+button:focus-visible,input:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.screen{display:none}
+.screen.on{display:block}
+.wrap{max-width:980px;margin:0 auto;padding:calc(20px + env(safe-area-inset-top)) 20px calc(40px + env(safe-area-inset-bottom))}
+h1{font-size:28px;line-height:1.2;margin:8px 0 4px;font-weight:700}
+h2{font-size:17px;margin:0;line-height:1.3}
+.lead{color:var(--sub);margin:0 0 20px;font-size:15px}
+.card{background:var(--panel);border-radius:14px;padding:16px 18px;margin-bottom:14px}
+.meta{font-size:13px;color:var(--sub)}
+.note{font-size:13px;color:var(--sub);margin:10px 0 0}
+.btn{min-height:48px;padding:0 20px;border-radius:12px;border:0;background:var(--blue);color:#fff;font-weight:600;font-size:16px}
+.btn.sec{background:var(--panel);color:var(--blue)}
+.btn.wide{width:100%}
+.btn:disabled{opacity:.4;cursor:default}
+.foot{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end;margin-top:6px}
+.ok{color:#248a3d;font-weight:600}
+.err{color:var(--red)}
+</style>
+</head>
+<body>
+
+<!-- home -->
+<style>
+.roles{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin:6px 0 16px}
+.role{display:block;text-align:left;border:0;border-radius:16px;background:var(--panel);padding:18px;min-height:120px}
+.role b{display:block;font-size:19px;margin-bottom:4px}
+.role span{font-size:14px;color:var(--sub)}
+.role:disabled{opacity:.45}
+.pdfRow{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px}
+.pdfRow .meta{flex:1 1 200px}
+</style>
+<section class="screen on" id="sHome" aria-labelledby="t1">
+<div class="wrap">
+  <p class="meta">악보내비 · 기기 테스트 시제품</p>
+  <h1 id="t1">이 기기는 무엇으로 쓸까요?</h1>
+  <p class="lead">호스트 기기가 마이크로 밴드 소리를 듣고, 연주자 기기들은 같은 위치를 함께 봐요.</p>
+  <div class="card">
+    <h2>악보 PDF</h2>
+    <div class="pdfRow" style="margin-top:8px">
+      <span class="meta" id="pdfState">아직 고르지 않았어요</span>
+      <button class="btn sec" id="pdfPick">PDF 고르기</button>
+    </div>
+    <input type="file" id="pdfIn" accept="application/pdf,.pdf" hidden>
+    <p class="note">이 시제품은 「1220 3부」 악보에 맞춰져 있어요. 악보는 이 기기 안에서만 읽고 저장하며, 어디로도 보내지 않아요. 기기마다 처음 한 번만 고르면 돼요.</p>
+  </div>
+  <div class="roles">
+    <button class="role" id="goHost" disabled><b>호스트 (듣는 기기)</b><span>갤럭시 같은 휴대폰. 마이크로 연주를 듣고 위치를 연주자 기기에 보내요.</span></button>
+    <button class="role" id="goJoin" disabled><b>연주자 (보는 기기)</b><span>아이패드 등. 호스트의 방 번호로 들어가 같은 위치를 봐요.</span></button>
+  </div>
+  <p class="note" id="installNote">갤럭시 크롬에서는 메뉴(⋮) → 「홈 화면에 추가」 또는 「앱 설치」로 설치할 수 있어요.</p>
+</div>
+</section>
+
+<!-- review (host) -->
+<style>
+.songs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:14px}
+.song{background:var(--panel);border-radius:14px;padding:16px 18px}
+.song h2{font-size:19px}
+.mini{position:relative;overflow:hidden;border-radius:8px;border:1px solid var(--line);background:#fff;margin:12px 0}
+.mini .layer,.paper .layer{position:absolute;left:0;top:0;width:1287px;height:910px;transform-origin:0 0}
+.mini img,.paper img{width:1287px;height:910px;display:block}
+.sbox{position:absolute;border:2.5px solid #0071e3;border-radius:5px;background:rgba(0,113,227,.05)}
+.sbox i{position:absolute;left:-2px;top:-2px;transform:translateY(-100%);background:#0071e3;color:#fff;font:700 14px/22px 'Pretendard',sans-serif;font-style:normal;padding:0 8px;border-radius:5px 5px 0 0;white-space:nowrap}
+.sbox.alt{border-color:#c46a00;border-style:dashed;background:rgba(255,159,10,.07)}
+.sbox.alt i{background:#c46a00}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 2px}
+.chip{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:3px 10px;font-size:14px}
+.chip small{color:var(--sub);font-size:12px;margin-left:4px}
+.chip.opt{border-style:dashed;border-color:var(--orange)}
+.q{background:var(--bg);border-radius:12px;padding:12px 14px;margin-top:12px}
+.q p{margin:0 0 8px;font-size:15px}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button{min-height:42px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font-size:14px}
+.seg button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}
+.auto{font-size:13px;color:var(--sub);margin:12px 0 0;padding-left:10px;border-left:3px solid var(--line)}
+</style>
+<section class="screen" id="sReview" aria-labelledby="t2">
+<div class="wrap">
+  <button class="btn sec" id="backHome1" style="min-height:36px;padding:0 12px;font-size:14px">‹ 처음</button>
+  <h1 id="t2">송폼 확인 · 1220 3부</h1>
+  <p class="lead">악보 메모에서 읽은 순서예요. 물어보는 곳만 골라 주시면 돼요.</p>
+  <div class="songs" id="songCards"></div>
+  <div class="foot" style="margin-top:16px"><button class="btn" id="toHost">방 열기</button></div>
+</div>
+</section>
+
+<!-- join (viewer) -->
+<style>
+#code{font:700 40px/1 'Pretendard',sans-serif;letter-spacing:.3em;text-align:center;width:100%;max-width:280px;padding:14px;border-radius:14px;border:1px solid var(--line);background:var(--bg)}
+</style>
+<section class="screen" id="sJoin" aria-labelledby="t3">
+<div class="wrap" style="max-width:520px">
+  <button class="btn sec" id="backHome2" style="min-height:36px;padding:0 12px;font-size:14px">‹ 처음</button>
+  <h1 id="t3">방 번호를 넣어 주세요</h1>
+  <p class="lead">호스트 화면 위쪽에 있는 4자리 숫자예요. 호스트의 QR을 찍으면 바로 들어와요.</p>
+  <div class="card" style="text-align:center">
+    <input id="code" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" aria-label="방 번호">
+    <p class="meta" id="joinMsg" style="margin:10px 0 0"></p>
+  </div>
+  <button class="btn wide" id="joinBtn">들어가기</button>
+</div>
+</section>
+
+<!-- perform (both) -->
+<style>
+#sPlay.on{display:flex;flex-direction:column;height:100dvh}
+.bar{display:flex;align-items:center;gap:8px;padding:calc(6px + env(safe-area-inset-top)) 12px 6px;border-bottom:1px solid var(--line);flex:none}
+.bar .ttl{flex:1;text-align:center;line-height:1.25}
+.bar .ttl b{display:block;font-size:16px}
+.bar .ttl span{font-size:12px;color:var(--sub)}
+.pill{font-size:12px;padding:3px 10px;border-radius:12px;background:var(--panel);color:var(--sub);white-space:nowrap;border:0}
+.pill.live{color:var(--blue)}
+.pill.bad{color:var(--red)}
+.back{min-height:40px;padding:0 8px;border:0;background:transparent;color:var(--blue);font-size:15px}
+.now{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px;padding:8px 16px 4px;flex:none;min-height:42px}
+.now b{font-size:21px;line-height:1.3}
+.now span{font-size:14px;color:var(--sub)}
+.toast{margin-left:auto;font-size:13px;color:var(--orange);font-weight:600;opacity:0;transition:opacity .3s}
+.toast.show{opacity:1}
+.stage{flex:1;position:relative;overflow:hidden;margin:0 12px;min-height:200px}
+.paper{position:absolute;background:#fff;border-radius:6px;box-shadow:0 0 0 1px var(--line);overflow:hidden}
+.ov{position:absolute;border-radius:5px;pointer-events:none;transition:left .12s,top .12s,width .12s,height .12s}
+#cur{background:rgba(0,113,227,.11);box-shadow:inset 0 0 0 3px #0071e3}
+#nxt{border:2.5px dashed #0071e3}
+#nxtTag{position:absolute;transform:translate(-100%,-100%);background:#0071e3;color:#fff;font:700 14px/22px 'Pretendard',sans-serif;padding:0 8px;border-radius:5px 5px 0 5px;white-space:nowrap}
+#band{background:rgba(0,113,227,.13);border-radius:3px}
+#wait{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);max-width:92%;background:#1c1c1e;color:#fff;font-size:14px;padding:8px 16px;border-radius:20px;text-align:center}
+.formWrap{padding:8px 12px 6px;flex:none}
+#form{display:flex;gap:4px;height:40px}
+.blk{position:relative;overflow:hidden;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:13px;white-space:nowrap;min-width:30px;background:var(--done);color:var(--sub)}
+.blk.cur{background:var(--blue);color:#fff;font-weight:700}
+.blk.up{background:transparent;border:1px solid var(--line);color:var(--ink)}
+.blk.nx{background:transparent;border:1.5px dashed var(--blue);color:var(--blue);font-weight:600}
+.blk.opt{border-style:dashed;border-color:var(--orange);color:var(--orange)}
+.blk .pr{position:absolute;left:0;bottom:0;height:3px;background:rgba(255,255,255,.9)}
+.ctl[hidden]{display:none}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px calc(8px + env(safe-area-inset-bottom));background:var(--panel);flex:none}
+.ctl .btn{min-height:44px;padding:0 16px;font-size:15px}
+.ctl .meta{flex:1 1 160px}
+#invite{position:absolute;inset:0;background:rgba(0,0,0,.35);display:grid;place-items:center;z-index:5}
+#invite[hidden]{display:none}
+#invite .box{background:var(--bg);border-radius:18px;padding:20px;width:min(340px,92vw);text-align:center}
+#invite .big{font:700 44px/1 'Pretendard',sans-serif;letter-spacing:.25em;margin:6px 0 10px}
+#qr{display:grid;place-items:center;margin:8px 0}
+#qr img,#qr svg{width:200px;height:200px}
+</style>
+<section class="screen" id="sPlay" aria-label="연주 화면">
+  <div class="bar">
+    <button class="back" id="leave">‹ 나가기</button>
+    <div class="ttl"><b id="ttl">천사들의 노래가</b><span id="ttlSub">1/2곡 · G · ♩130</span></div>
+    <button class="pill" id="pill">연결 중</button>
+  </div>
+  <div class="now" aria-live="polite"><b id="nowMain">준비 중</b><span id="nowSub"></span><span class="toast" id="toast"></span></div>
+  <div class="stage" id="stage">
+    <div class="paper" id="paper"><div class="layer" id="layer">
+      <img id="page" alt="현재 곡 악보">
+      <div class="ov" id="band" hidden></div>
+      <div class="ov" id="cur" hidden></div>
+      <div class="ov" id="nxt" hidden></div>
+      <span id="nxtTag" hidden>다음</span>
+    </div></div>
+    <div id="wait" hidden></div>
+  </div>
+  <div class="formWrap"><div id="form" aria-label="송폼 진행"></div></div>
+  <div class="ctl" id="hostCtl" hidden>
+    <button class="btn" id="listen">듣기 시작</button>
+    <button class="btn sec" id="again">처음부터</button>
+    <button class="btn sec" id="from2">2곡부터</button>
+    <span class="meta" id="micState">마이크 꺼짐</span>
+  </div>
+  <div id="invite" hidden><div class="box">
+    <h2>연주자 초대</h2>
+    <p class="meta" style="margin:4px 0 0">같은 인터넷(또는 이 폰의 핫스팟)에 연결된 기기에서</p>
+    <div id="qr"></div>
+    <p class="meta" style="margin:0">QR을 찍거나, 「연주자」로 들어가 방 번호 입력</p>
+    <div class="big" id="bigCode">----</div>
+    <p class="meta" id="devCount">연결된 기기 0/5</p>
+    <button class="btn wide" id="closeInvite">닫기</button>
+  </div></div>
+</section>
+
+<script src="lib/pdf.min.js"></script>
+<script src="lib/peerjs.min.js"></script>
+<script src="lib/qrcode.js"></script>
+<script src="songs.js"></script>
+<script src="engine.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const SONGS = window.NaviSongs, E = window.NaviEngine;
+const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+const PREFIX = 'akbonavi-v1-', MAX_DEV = 5;
+// local testing only: ?ps=host:port uses a self-run signalling server instead of the public PeerJS one
+const PS = new URLSearchParams(location.search).get('ps');
+const peerOpts = () => PS ? { host: PS.split(':')[0], port: +PS.split(':')[1], path: '/', secure: false } : {};
+let PAGES = [null, null];
+let role = null;
+
+// ---------- score PDF: read on this device, kept in IndexedDB ----------
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
+function idb() { return new Promise((res, rej) => { const r = indexedDB.open('akbonavi', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+async function kvGet(k) { try { const d = await idb(); return await new Promise(res => { const q = d.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(null); }); } catch (e) { return null; } }
+async function kvSet(k, v) { try { const d = await idb(); await new Promise(res => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = res; }); } catch (e) {} }
+async function loadPdf(buf, name) {
+  $('pdfState').textContent = '악보 읽는 중…';
+  const doc = await pdfjsLib.getDocument({ data: new Uint8Array(buf) }).promise;
+  if (doc.numPages < 2) throw new Error('pages');
+  const out = [];
+  for (let i = 1; i <= 2; i++) {
+    const pg = await doc.getPage(i), v1 = pg.getViewport({ scale: 1 });
+    if (Math.abs(v1.width / v1.height - 1287 / 910) > 0.02) throw new Error('size');
+    const vp = pg.getViewport({ scale: 2 * 1287 / v1.width });
+    const cv = document.createElement('canvas'); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
+    await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+    const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.88));
+    out.push(URL.createObjectURL(blob));
+  }
+  PAGES = out;
+  $('pdfState').innerHTML = '';
+  const s = document.createElement('span'); s.className = 'ok'; s.textContent = '✓ ' + (name || '악보') + ' 준비됨'; $('pdfState').append(s);
+  $('pdfPick').textContent = '다른 PDF';
+  $('goHost').disabled = $('goJoin').disabled = false;
+  $('page').src = PAGES[0];
+}
+$('pdfPick').addEventListener('click', () => $('pdfIn').click());
+$('pdfIn').addEventListener('change', async () => {
+  const f = $('pdfIn').files[0]; if (!f) return;
+  try { const buf = await f.arrayBuffer(); await loadPdf(buf.slice(0), f.name); await kvSet('pdf', { buf, name: f.name }); afterReady(); }
+  catch (e) { $('pdfState').innerHTML = '<span class="err">이 PDF는 「1220 3부」 악보와 모양이 달라요. 그 악보 PDF를 골라 주세요.</span>'; }
+});
+(async () => { const saved = await kvGet('pdf'); if (saved) { try { await loadPdf(saved.buf, saved.name); afterReady(); } catch (e) { $('pdfState').textContent = '저장된 악보를 못 읽었어요. 다시 골라 주세요.'; } } })();
+const joinParam = new URLSearchParams(location.search).get('join');
+function afterReady() { if (joinParam && !role) { $('code').value = joinParam; startViewer(joinParam); } }
+if (joinParam) $('t1').textContent = '방 ' + joinParam + '에 들어가려면 악보 PDF를 골라 주세요';
+
+function show(id) { document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === id)); window.scrollTo(0, 0); if (id === 'sPlay') requestAnimationFrame(fit); }
+$('backHome1').addEventListener('click', () => show('sHome'));
+$('backHome2').addEventListener('click', () => show('sHome'));
+
+// ---------- song form (review answers) ----------
+const cfg = { inter1: '5-8', out1: 'listen' };
+const INTER1 = { '1-4': [1, 4], '5-8': [5, 8] };
+function forms(c) {
+  const iv = INTER1[c.inter1];
+  const f1 = [{ label: 'INT', bars: range(1, 8) }, { label: 'A1', bars: range(9, 16) }, { label: '간주', bars: range(...iv) }, { label: 'A2', bars: range(9, 16) }, { label: 'B', bars: range(17, 29) }, { label: 'B', bars: range(17, 29) }];
+  if (c.out1 === 'inter') f1.push({ label: 'OUT', bars: range(...iv) });
+  if (c.out1 === 'full') f1.push({ label: 'OUT', bars: range(1, 8) });
+  if (c.out1 === 'listen') f1.push({ label: 'OUT', bars: range(...iv), optional: true });
+  const f2 = [{ label: 'INT', bars: range(1, 8) }, { label: 'A1', bars: range(9, 20) }, { label: 'B1', bars: range(21, 28) }, { label: '간주', bars: range(1, 4) }, { label: 'A2', bars: range(9, 20) }, { label: 'B2', bars: range(21, 28) }, { label: 'OUT', bars: range(1, 8) }];
+  return [f1, f2];
+}
+let FORMS = forms(cfg);
+
+function barBox(si, bar) {
+  for (const [fb, y0, y1, xs] of SONGS[si].systems) { const i = bar - fb; if (i >= 0 && i < xs.length - 1) return { x0: xs[i], x1: xs[i + 1], y0, y1, fb, sx0: xs[0], sx1: xs[xs.length - 1] }; }
+  return null;
+}
+function place(el, b) { el.style.left = b.x0 + 'px'; el.style.top = b.y0 + 'px'; el.style.width = (b.x1 - b.x0) + 'px'; el.style.height = (b.y1 - b.y0) + 'px'; el.hidden = false; }
+function spanBox(si, a, b) { const out = []; let cur = null; for (let bar = a; bar <= b; bar++) { const m = barBox(si, bar); if (!m) continue; if (cur && cur.fb === m.fb) cur.x1 = m.x1; else { cur = { ...m }; out.push(cur); } } return out; }
+
+function renderReview() {
+  const [f1, f2] = forms(cfg);
+  const chip = b => `<span class="chip${b.optional ? ' opt' : ''}">${b.label}<small>${b.bars.length}마디${b.optional ? ' · 들리면' : ''}</small></span>`;
+  const seg = (key, opts) => `<div class="seg" role="group">${opts.map(([v, l]) => `<button data-k="${key}" data-v="${v}" aria-pressed="${cfg[key] === v}">${l}</button>`).join('')}</div>`;
+  const mini = (si, boxes) => { const S = SONGS[si], c = S.crop; return `<div class="mini" data-crop="${si}" style="aspect-ratio:${c.w}/${c.h}"><div class="layer"><img src="${PAGES[S.page]}" alt="${S.title} 악보">${boxes.map(([a, b, lab, alt]) => spanBox(si, a, b).map((m, k) => `<div class="sbox${alt ? ' alt' : ''}" style="left:${m.x0}px;top:${m.y0}px;width:${m.x1 - m.x0}px;height:${m.y1 - m.y0}px">${k ? '' : `<i>${lab}</i>`}</div>`).join('')).join('')}</div></div>`; };
+  const iv = INTER1[cfg.inter1];
+  $('songCards').innerHTML = `
+  <div class="song"><p class="meta" style="margin:0">1곡</p><h2>천사들의 노래가</h2><p class="meta" style="margin:2px 0 0">G · 4/4 · ♩130 · 메모: INT-A1-간주(4마디)-A2-B-B</p>
+    ${mini(0, [[1, 8, 'INT'], [9, 16, 'A'], [17, 29, 'B'], [iv[0], iv[1], '간주·OUT', true]])}
+    <div class="chips">${f1.map(chip).join('')}</div>
+    <div class="q"><p>간주 4마디는 INT의 어디로 할까요? <span class="meta">INT 1–4마디는 F, 5–8마디는 곡과 같은 G예요.</span></p>${seg('inter1', [['5-8', '뒤 4마디 (5–8, G)'], ['1-4', '앞 4마디 (1–4, F)']])}</div>
+    <div class="q"><p>메모에 OUT이 없어요. 이 곡 OUT 하나요?</p>${seg('out1', [['none', '안 함'], ['inter', '간주처럼 4마디'], ['full', 'INT 전체 8마디'], ['listen', '듣고 판단']])}
+      <p class="meta" style="margin:8px 0 0">듣고 판단: 마지막 후렴 뒤에 간주 소리가 들리면 OUT으로, 아니면 끝으로 봐요.</p></div>
+    <p class="auto">후렴 끝은 따로 정하지 않아도 돼요. 악보대로 끝까지 가는지, 마지막 마디를 물고 넘어가는지, 한두 마디 더 끄는지 소리를 듣고 판단해요.</p>
+  </div>
+  <div class="song"><p class="meta" style="margin:0">2곡</p><h2>참 반가운 성도여</h2><p class="meta" style="margin:2px 0 0">G · 4/4 · ♩118 · 메모: INT-A1-B1-간주-A2-B2-OUT</p>
+    ${mini(1, [[1, 8, 'INT'], [9, 20, 'A'], [21, 28, 'B'], [1, 4, '간주', true]])}
+    <div class="chips">${f2.map(chip).join('')}</div>
+    <p class="auto">메모대로 읽혀서 물어볼 곳이 없어요. 간주는 INT 앞 4마디, OUT은 INT 전체로 읽었어요.</p>
+  </div>`;
+  document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => { cfg[b.dataset.k] = b.dataset.v; renderReview(); }));
+  requestAnimationFrame(fitMinis);
+}
+function fitMinis() { document.querySelectorAll('.mini').forEach(m => { const c = SONGS[+m.dataset.crop].crop, s = m.clientWidth / c.w; m.firstElementChild.style.transform = `scale(${s}) translate(${-c.x}px,${-c.y}px)`; }); }
+
+// ---------- shared display (host draws from the tracker, players draw what the host sends) ----------
+// state: {k:'wait'|'gap'|'end'|'play', si, b (block), bar, sOver}
+let S = { k: 'idle', si: 0 }, shownSong = -1, fitBar = 1, toastT = 0;
+function showSong(si) {
+  if (si === shownSong) return; shownSong = si; fitBar = 1;
+  const T = SONGS[si]; $('page').src = PAGES[T.page] || '';
+  $('ttl').textContent = T.title; $('ttlSub').textContent = `${si + 1}/2곡 · ${T.key} · ♩${T.bpm}`;
+  fit();
+}
+function cropFor(si, W, H) { const T = SONGS[si]; if (T.cols && W / H < 1.1) return T.cols.find(c => fitBar >= c.from && fitBar <= c.to) || T.cols[0]; return T.crop; }
+function fit() {
+  if (shownSong < 0) return;
+  const st = $('stage'), W = st.clientWidth, H = st.clientHeight; if (!W || !H) return;
+  const c = cropFor(shownSong, W, H), s = Math.min(W / c.w, H / c.h), w = c.w * s, h = c.h * s;
+  const p = $('paper'); p.style.width = w + 'px'; p.style.height = h + 'px'; p.style.left = (W - w) / 2 + 'px'; p.style.top = (H - h) / 2 + 'px';
+  $('layer').style.transform = `scale(${s}) translate(${-c.x}px,${-c.y}px)`;
+}
+new ResizeObserver(() => { fit(); fitMinis(); }).observe(document.body);
+function toast(msg) { const el = $('toast'); el.textContent = msg; el.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), 3000); }
+
+function draw() {
+  const st = S;
+  showSong(st.si);
+  if (st.k !== 'play') {
+    ['cur', 'band', 'nxt', 'nxtTag'].forEach(id => $(id).hidden = true);
+    const w = $('wait'); w.hidden = false;
+    const txt = { idle: role === 'host' ? '「듣기 시작」을 누르면 마이크로 들어요' : '호스트가 듣기를 시작하면 따라가요', wait: '듣는 중 · 연주가 시작되면 따라가요', gap: '다음 곡을 기다리는 중', end: '연주가 끝났어요' };
+    w.textContent = txt[st.k] || '';
+    $('nowMain').textContent = { idle: '대기 중', wait: '연주 시작을 기다리는 중', gap: '곡 사이', end: '끝' }[st.k] || '';
+    $('nowSub').textContent = '';
+    renderForm(st.si, null, st.k === 'end');
+    return;
+  }
+  $('wait').hidden = true;
+  const form = FORMS[st.si], blk = form[st.b];
+  const b = barBox(st.si, st.bar); if (b) place($('cur'), b);
+  if (SONGS[st.si].cols) { const col = c => SONGS[st.si].cols.find(k => c >= k.from && c <= k.to); if (col(st.bar) !== col(fitBar)) { fitBar = st.bar; fit(); } else fitBar = st.bar; }
+  const inBlk = blk.bars.indexOf(st.bar) + 1;
+  $('nowMain').textContent = `${blk.label} · ${inBlk}/${blk.bars.length}마디`;
+  $('nowSub').textContent = `악보 ${st.bar}번 마디`;
+  const v = blk.label === 'A1' ? 0 : blk.label === 'A2' ? 1 : -1, rows = b && SONGS[st.si].verseRows[b.fb];
+  if (v >= 0 && rows) place($('band'), { x0: b.sx0, x1: b.sx1, y0: rows[v] - 7, y1: rows[v] + 7 }); else $('band').hidden = true;
+  const nb = form[st.b + 1];
+  if (inBlk >= blk.bars.length && nb && !nb.optional) {
+    const m = barBox(st.si, nb.bars[0]); place($('nxt'), m);
+    const tg = $('nxtTag'); tg.hidden = false; tg.style.left = m.x1 + 'px'; tg.style.top = m.y0 + 'px'; tg.textContent = '다음 · ' + nb.label;
+  } else { $('nxt').hidden = true; $('nxtTag').hidden = true; }
+  renderForm(st.si, st, false);
+}
+function renderForm(si, p, allDone) {
+  $('form').innerHTML = FORMS[si].map((b, i) => {
+    let cls = allDone ? 'done' : 'up', pr = '';
+    if (p) {
+      if (i < p.b) cls = 'done'; else if (i === p.b) { cls = 'cur'; pr = `<div class="pr" style="width:${(100 * (b.bars.indexOf(p.bar) + 1) / b.bars.length).toFixed(1)}%"></div>`; }
+      else if (i === p.b + 1 && !b.optional) cls = 'nx';
+    }
+    if (b.optional && cls === 'up') cls = 'up opt';
+    return `<div class="blk ${cls}" style="flex:${b.bars.length} 1 0px">${b.label}${cls === 'up opt' ? '?' : ''}${pr}</div>`;
+  }).join('');
+}
+function setPill(text, cls) { const p = $('pill'); p.textContent = text; p.className = 'pill' + (cls ? ' ' + cls : ''); }
+
+// keep the screen on while performing
+let wake = null;
+async function keepAwake() { try { if ('wakeLock' in navigator && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => wake = null); } } catch (e) {} }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && role) keepAwake(); });
+
+// ================= HOST =================
+let peer = null, conns = [], code = '', tracker = null, feats = null, ctx = null, stream = null, proc = null, startSong = 0, seenEv = 0, rmsAvg = 0, lastSent = '';
+$('goHost').addEventListener('click', () => { renderReview(); show('sReview'); });
+$('toHost').addEventListener('click', () => { FORMS = forms(cfg); role = 'host'; startHost(); });
+
+function newCode() { return String(Math.floor(1000 + Math.random() * 9000)); }
+function openRoom(tries = 0) {
+  code = newCode();
+  peer = new Peer(PREFIX + code, peerOpts());
+  peer.on('open', () => { setPill('방 ' + code); showInvite(); });
+  peer.on('error', e => {
+    if (e.type === 'unavailable-id' && tries < 5) { peer.destroy(); openRoom(tries + 1); }
+    else if (e.type === 'network' || e.type === 'server-error' || e.type === 'socket-error') setPill('방 연결 끊김', 'bad');
+  });
+  peer.on('disconnected', () => { setPill('방 다시 연결 중', 'bad'); setTimeout(() => { try { peer.reconnect(); } catch (e) {} }, 1500); });
+  peer.on('connection', c => {
+    c.on('open', () => {
+      if (conns.length >= MAX_DEV) { c.send({ t: 'full' }); setTimeout(() => c.close(), 500); return; }
+      conns.push(c); updateCount(); c.send({ t: 'init', cfg, state: S });
+    });
+    c.on('close', () => { conns = conns.filter(x => x !== c); updateCount(); });
+    c.on('error', () => {});
+  });
+}
+function updateCount() { $('devCount').textContent = `연결된 기기 ${conns.length}/${MAX_DEV}`; if (peer && peer.open) setPill(`방 ${code} · ${conns.length}대`); }
+function showInvite() {
+  $('bigCode').textContent = code;
+  const url = location.origin + location.pathname + '?join=' + code + (PS ? '&ps=' + PS : '');
+  const q = qrcode(0, 'M'); q.addData(url); q.make(); $('qr').innerHTML = q.createSvgTag({ cellSize: 5, margin: 2 });
+  $('invite').hidden = false;
+}
+$('closeInvite').addEventListener('click', () => $('invite').hidden = true);
+$('pill').addEventListener('click', () => { if (role === 'host' && code) showInvite(); });
+
+function broadcast(force) {
+  const msg = JSON.stringify(S);
+  if (!force && msg === lastSent) return; lastSent = msg;
+  for (const c of conns) { try { c.send({ t: 's', state: S }); } catch (e) {} }
+}
+function broadcastToast(m) { for (const c of conns) { try { c.send({ t: 'toast', m }); } catch (e) {} } }
+
+function startHost() {
+  $('hostCtl').hidden = false; $('leave').textContent = '‹ 방 닫기';
+  S = { k: 'idle', si: 0 }; shownSong = -1;
+  show('sPlay'); draw(); setPill('방 여는 중');
+  openRoom(); keepAwake(); resetEngine();
+}
+function resetEngine() {
+  const sr = ctx ? ctx.sampleRate : 48000;
+  tracker = new E.Tracker(FORMS.map((f, i) => ({ bpm: SONGS[i].bpm, bars: SONGS[i].bars, form: f })), startSong ? { startSong } : {});
+  feats = new E.Features(sr, (t, v) => tracker.onOnset(t, v), (t, X, rms) => { rmsAvg = 0.95 * rmsAvg + 0.05 * rms; const p = tracker.onChroma(t, X, rms); if (window.__dbg) window.__dbg.push([+t.toFixed(3), ctx ? +ctx.currentTime.toFixed(3) : 0, tracker.raw, p.playing ? [p.song, p.block, p.bar] : null]); onPos(p); });
+  seenEv = 0;
+  S = { k: stream ? 'wait' : 'idle', si: startSong }; draw(); broadcast(true);
+}
+function onPos(p) {
+  const ev = tracker.events;
+  while (seenEv < ev.length) { const [, kind, lab] = ev[seenEv++]; const m = kind === '물고 들어감' ? `${lab}로 물고 들어감` : kind === '한 마디 더' ? `${lab} 끝 한 마디 더` : ''; if (m) { toast(m); broadcastToast(m); } }
+  let n;
+  if (p.playing) n = { k: 'play', si: p.song, b: p.block, bar: p.bar };
+  else if (p.song != null) n = p.song < SONGS.length - 1 ? { k: 'gap', si: p.song + 1 } : { k: 'end', si: p.song };
+  else n = { k: 'wait', si: startSong };
+  if (JSON.stringify(n) !== JSON.stringify(S)) { S = n; draw(); broadcast(); }
+}
+async function startMic() {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  } catch (e) { $('micState').innerHTML = '<span class="err">마이크를 쓸 수 없어요. 크롬 주소창 왼쪽 아이콘 → 권한에서 마이크를 허용해 주세요.</span>'; stream = null; return false; }
+  ctx = new (window.AudioContext || window.webkitAudioContext)();
+  if (ctx.state !== 'running') await ctx.resume();
+  const src = ctx.createMediaStreamSource(stream);
+  proc = ctx.createScriptProcessor(1024, 1, 1);
+  const mute = ctx.createGain(); mute.gain.value = 0;
+  proc.onaudioprocess = e => { if (feats) feats.push(e.inputBuffer.getChannelData(0)); };
+  src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
+  resetEngine();
+  return true;
+}
+function stopMic() {
+  if (proc) { proc.disconnect(); proc.onaudioprocess = null; proc = null; }
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  if (ctx) { ctx.close(); ctx = null; }
+  S = { k: 'idle', si: S.si }; draw(); broadcast(true);
+}
+$('listen').addEventListener('click', async () => {
+  if (stream) { stopMic(); $('listen').textContent = '듣기 시작'; $('micState').textContent = '마이크 꺼짐'; return; }
+  $('listen').disabled = true;
+  if (await startMic()) $('listen').textContent = '듣기 멈춤';
+  $('listen').disabled = false;
+});
+$('again').addEventListener('click', () => { startSong = 0; resetEngine(); });
+$('from2').addEventListener('click', () => { startSong = 1; resetEngine(); });
+setInterval(() => { if (role === 'host' && stream) { const db = 20 * Math.log10(rmsAvg + 1e-6); $('micState').textContent = db < -50 ? '듣는 중 · 소리가 거의 안 들려요' : '듣는 중 · 소리 들림'; } }, 1000);
+
+// ================= PLAYER =================
+let vPeer = null, vConn = null, vCode = '', retryT = 0;
+$('goJoin').addEventListener('click', () => { show('sJoin'); $('code').focus(); });
+$('joinBtn').addEventListener('click', () => { const c = $('code').value.trim(); if (/^\d{4}$/.test(c)) startViewer(c); else $('joinMsg').textContent = '4자리 숫자를 넣어 주세요'; });
+$('code').addEventListener('keydown', e => { if (e.key === 'Enter') $('joinBtn').click(); });
+function startViewer(c) {
+  role = 'player'; vCode = c; $('hostCtl').hidden = true; $('leave').textContent = '‹ 나가기';
+  S = { k: 'idle', si: 0 }; shownSong = -1; show('sPlay'); draw(); keepAwake();
+  setPill('방 ' + c + ' 연결 중');
+  if (!vPeer || vPeer.destroyed) { vPeer = new Peer(peerOpts()); vPeer.on('open', connectHost); vPeer.on('error', e => { if (e.type === 'peer-unavailable') { setPill('방 ' + vCode + '을 못 찾았어요', 'bad'); retry(); } else if (e.type !== 'unavailable-id') { setPill('연결 문제 · 다시 시도', 'bad'); retry(); } }); vPeer.on('disconnected', () => { try { vPeer.reconnect(); } catch (e) {} }); }
+  else connectHost();
+}
+function retry() { clearTimeout(retryT); retryT = setTimeout(() => { if (role === 'player') { if (vPeer.disconnected) { try { vPeer.reconnect(); } catch (e) {} } else connectHost(); } }, 3000); }
+function connectHost() {
+  if (vConn) { try { vConn.close(); } catch (e) {} }
+  vConn = vPeer.connect(PREFIX + vCode, { reliable: true });
+  vConn.on('open', () => setPill('호스트와 연결됨', 'live'));
+  vConn.on('data', d => {
+    if (d.t === 'init') { Object.assign(cfg, d.cfg); FORMS = forms(cfg); shownSong = -1; S = d.state; draw(); }
+    else if (d.t === 's') { S = d.state; draw(); }
+    else if (d.t === 'toast') toast(d.m);
+    else if (d.t === 'full') { setPill('방이 가득 찼어요 (5대)', 'bad'); role = null; }
+  });
+  vConn.on('close', () => { if (role === 'player') { setPill('연결 끊김 · 다시 연결 중', 'bad'); retry(); } });
+}
+
+$('leave').addEventListener('click', () => {
+  if (role === 'host') { stopMic(); conns.forEach(c => { try { c.close(); } catch (e) {} }); conns = []; if (peer) peer.destroy(); peer = null; $('listen').textContent = '듣기 시작'; $('micState').textContent = '마이크 꺼짐'; }
+  if (role === 'player') { role = null; if (vConn) vConn.close(); }
+  role = null; if (wake) { wake.release(); wake = null; }
+  if (joinParam) history.replaceState(null, '', location.pathname);
+  show('sHome');
+});
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>
