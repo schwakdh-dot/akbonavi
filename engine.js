@@ -158,8 +158,13 @@ function Tracker(songs, opts) {
       for (const back of [3, 5]) if (b.bars.length > back) edges.push([Lst, Lst - 4 * K * back + 1, a + L(0.03)]);
     }
   });
-  edges.push([gapPre, blocks[0].first, L(1 - pstay[gapPre])]);
-  gapsAfter.forEach((g, i) => { const nf = blocks.find(x => x.song === i + 1); if (nf) edges.push([g, nf.first, L(1 - pstay[g])]); });
+  // a song can be picked up a little after its first beat (we noticed late, or the band started softly): any beat of its first 2 bars
+  const enter = (g, first) => {
+    edges.push([g, first, L(1 - pstay[g]) + L(0.7)]);
+    for (let b = 1; b < 8; b++) edges.push([g, first + b * K, L(1 - pstay[g]) + L(0.3 / 7)]);
+  };
+  enter(gapPre, blocks[0].first);
+  gapsAfter.forEach((g, i) => { const nf = blocks.find(x => x.song === i + 1); if (nf) enter(g, nf.first); });
 
   // beat ordinals for the display layer
   const keyOf = s => s.song + ':' + s.block + ':' + s.bar + ':' + s.beat;
@@ -179,7 +184,7 @@ function Tracker(songs, opts) {
   const B = { P: 0, base: 0, next: 0 };
   let cur = null, song = null, counted = 0, cand = null, cnt = 0, gcnt = 0, lastSong = opts.startSong ? opts.startSong - 1 : null, cpos = 0, ct = 0, ctime = 0;
   const lvlHist = [];
-  let idleFrames = 0, beatNo = 0, lastBack = -99, hold = 0, silentRun = 0, heardMusic = false, musicLvl = 0, qcnt = 0, stopped = null, lastJump = -99, ahead = 0, behind = 0, hist = [], prevBt = null, ext = {}, pend = null;
+  let startT = -99, idleFrames = 0, beatNo = 0, lastBack = -99, hold = 0, silentRun = 0, heardMusic = false, musicLvl = 0, qcnt = 0, stopped = null, lastJump = -99, ahead = 0, behind = 0, hist = [], prevBt = null, ext = {}, pend = null;
   const chromaLog = []; // [t, X]
   const rmsHist = []; let rmsRef = 0.1, rmsFloor = 0.025;
   const events = [];
@@ -241,10 +246,11 @@ function Tracker(songs, opts) {
   this.onChroma = function (t, X, rms) {
     chromaLog.push([t, X]); if (chromaLog.length > 400) chromaLog.shift();
     // loud/quiet threshold adapts to the room: a fraction of the recent loud level
-    rmsHist.push(rms); if (rmsHist.length > 650) rmsHist.shift();
-    if (rmsHist.length % 20 === 1) { const so = rmsHist.slice().sort((a, b) => a - b); rmsRef = so[Math.floor(so.length * 0.9)]; rmsFloor = so[Math.floor(so.length * 0.1)]; }
-    // sound counts as music when it is well above the room's own noise, even if something louder was heard earlier
-    let loud = rms > Math.max(1e-4, Math.min((opts.loudFrac || 0.2) * rmsRef, 4 * rmsFloor));
+    rmsHist.push(rms); if (rmsHist.length > 1300) rmsHist.shift(); // last ~2 min
+    if (rmsHist.length % 20 === 1) { const so = rmsHist.slice().sort((a, b) => a - b); rmsRef = so[Math.floor(so.length * 0.9)]; rmsFloor = so[Math.floor(so.length * 0.05)]; }
+    // sound counts as music when it is well above the room's own quiet (the softest moments of the last 2 minutes),
+    // however loud something was earlier: a softer next song or a phone farther away still counts
+    let loud = rms > Math.max(1e-4, Math.min(2 * rmsFloor, (opts.loudFrac || 0.2) * rmsRef));
     // a silence right after music (pause, break): hold the HMM where it is for up to 30 s, so it resumes in place
     // music level: the loud end of what was heard while following a song (last ~20 s of it); forgotten after a long stop,
     // so a quieter next song (phone farther away, softer band) is judged on its own level
@@ -254,16 +260,19 @@ function Tracker(songs, opts) {
     else musicLvl = 0;
     const silent = musicLvl > 0 && rms < 0.25 * musicLvl;
     silentRun = silent ? silentRun + 1 : 0;
-    if (silent && silentRun < 323 && heardMusic) { step(t, { kind: 'gap' }, -1, false, rms); return self.position(); }
+    const midSongPause = cur !== null ? cur < songLast[song] - 8 : !!(stopped && stopped.ord < songLast[stopped.song] - 8);
+    if (silent && silentRun < 323 && heardMusic && midSongPause) { step(t, { kind: 'gap' }, -1, false, rms); return self.position(); }
     // 1) live HMM over the song form (forward filtering, only past sound)
     const nw = new Float64Array(N).fill(-Infinity);
     for (let i = 0; i < N; i++) nw[i] = alpha[i] + lstay[i];
     for (let i = 0; i < N - 1; i++) { const a = alpha[i] + ladv[i]; if (a > -Infinity) nw[i + 1] = lae(nw[i + 1], a); }
     for (const [a, b, l] of edges) nw[b] = lae(nw[b], alpha[a] + l);
     const vMin = Math.min(0.5 * (1 - pNow), pNow);
+    let minBeat = Infinity; if (loud) for (let i = 0; i < N; i++) if (!isGap[i]) { const d = 1 - dot(T[i], X); if (d < minBeat) minBeat = d; }
+    const gapLoud = Math.max(GAPC, minBeat + 0.05);
     let mx = -Infinity, arg = 0;
     for (let i = 0; i < N; i++) {
-      let D = isGap[i] ? (loud ? GAPC : 0.02) : 1 - dot(T[i], X) + (loud ? 0 : 0.6);
+      let D = isGap[i] ? (loud ? gapLoud : 0.02) : 1 - dot(T[i], X) + (loud ? 0 : 0.6);
       if (vConf > 0) D += WV * vConf * ((lyr[i] ? 0.5 * (1 - pNow) : pNow) - vMin); // singing heard vs. sung bar (relative: never favours silence)
       nw[i] += -BETA * D; if (nw[i] > mx) { mx = nw[i]; arg = i; }
     }
@@ -285,19 +294,21 @@ function Tracker(songs, opts) {
     if (cur !== null && qcnt >= 16) {
       events.push([t, '멈춤 (소리 끊김)', ordInfo[cur].label]);
       if (song !== null && cur - songFirst[song] >= 32) lastSong = song;
+      if (cur >= songLast[song] - 8) lvlHist.length = 0;
       stopped = { ord: cur, song, t, P: B.P }; cur = null; song = null; gcnt = 0; cand = null; cnt = 0;
       return;
     }
     if (musicLvl > 0) loud = rms >= 0.5 * musicLvl;
     if (s.kind !== 'beat') {
       // mid-song, while the band is still sounding, unclear chords are not a stop: keep going with the beat
-      if (loud && cur !== null && song !== null && cur - songFirst[song] >= 32 && cur < songLast[song] - 8) gcnt = Math.max(0, gcnt - 1); else gcnt++;
+      if (loud && cur !== null && song !== null && cur < songLast[song] - 8) gcnt = Math.max(0, gcnt - 1); else gcnt++;
       // stopped: a song counts as played only if it got past its first 8 bars (else it was a false start)
       const midSong = cur !== null && song !== null && cur - songFirst[song] >= 32 && cur < songLast[song] - 8;
       if (!(cur !== null && gcnt < (midSong ? 65 : 25))) { if (cur !== null) { events.push([t, '멈춤 (소리 끊김)', ordInfo[cur].label]); stopped = { ord: cur, song, t, P: B.P }; } if (song !== null && cur - songFirst[song] >= 32) lastSong = song; cur = null; song = null; }
       if (cur === null) return;
     } else gcnt = 0;
     if (cur === null) {
+      if (rms < 1e-4) { cand = null; cnt = 0; return; } // no signal at all (mic off)
       const raw = ordl[arg];
       // the song just ended: its fading tail is not a new start of the same song
       if (stopped && stopped.song === s.song && stopped.ord >= songLast[s.song] - 8 && t - stopped.t < 10) { cand = null; cnt = 0; return; }
@@ -307,7 +318,7 @@ function Tracker(songs, opts) {
       const need = justStopped ? 6 : (lastSong !== null && s.song !== lastSong) ? (firstBars ? 6 : 18) : (opts.startNow ? 4 : 14);
       // the music must actually move forward at roughly the sheet tempo, not sit on one chord
       const moved = raw - cpos, expect = (t - ct) / (60 / songs[s.song].bpm);
-      if (cnt >= need && moved >= 0.5 * expect) { stopped = null; hold = 0; song = s.song; cur = Math.round(raw); beatReset(t, 60 / songs[song].bpm); counted = t; cand = null; cnt = 0; hist = []; prevBt = null; events.push([t, '시작', ordInfo[cur].label]); }
+      if (cnt >= need && moved >= 0.5 * expect) { stopped = null; hold = 0; startT = t; song = s.song; cur = Math.round(raw); beatReset(t, 60 / songs[song].bpm); counted = t; cand = null; cnt = 0; hist = []; prevBt = null; events.push([t, '시작', ordInfo[cur].label]); }
       return;
     }
     beatUpdate(t);
@@ -338,7 +349,7 @@ function Tracker(songs, opts) {
       const otherSong = ordInfo[tgt].song !== song, otherBlk = blk(tgt) !== cb;
       if (Math.abs(tgt - cur) > 5 || otherSong) {
         if (typeof cand === 'number' && tgt >= cand - 2 && tgt <= cand + 8 + (t - ctime) / B.P) cnt++; else { cand = tgt; ctime = t; cnt = 1; }
-        let need = 22, offForm = false, voiceSays = false;
+        let need = 22, offForm = false, voiceSays = false, restartHere = false;
         if (otherBlk) {
           const nearEnd = cur >= blkEnd[cb] - 8, nearStart = cur <= blkStart[cb] + 3;
           const nb = nextBlk(cb), intoNext = nb && blk(tgt) === nb && tgt <= blkStart[nb] + 8 && cur >= blkEnd[cb] - 16;
@@ -355,7 +366,8 @@ function Tracker(songs, opts) {
             if (tL && !cL) { if (singRun >= 4) { need = 22; voiceSays = true; } else if (quietRun >= 4 && tb2 !== nb) need = Infinity; }       // into a sung part: quickly if singing goes on over an instrumental bar; never back or off the form while nobody sings
             if (!tL && cL) { if (quietRun >= 5) { need = 22; voiceSays = true; } else if (singRun >= 3 && tb2 !== nb) need = Infinity; } // into an instrumental part: quickly if the singing has stopped; never back or off the form while someone sings
           }
-        } else if (tgt < cur - 4) need = 30;             // inside a section the band never goes back: if we are ahead, wait for the band instead (below)
+        } else if (tgt < cur - 4 && t - startT < 15 && tgt - songFirst[song] < 16) { need = 14; restartHere = true; } // we started on a false start: the real first bars are now
+        else if (tgt < cur - 4) need = 30;             // inside a section the band never goes back: if we are ahead, wait for the band instead (below)
         else if (Math.abs(tgt - cur) > 4) need = 30;   // a jump of more than a bar inside a section must hold ~3 s
         if (t - lastJump < 3) need = Math.max(need, 40);  // just moved: settle a moment, so it doesn't flicker
         // the jump must also fit the chords of the last beats (heard since the last move) clearly better than where we are now
@@ -370,12 +382,13 @@ function Tracker(songs, opts) {
           // when the singing tells the two apart, same-sounding chords are no reason to stay
           if (voiceSays ? sc(d) < sc(0) - 0.1 : (lookAlike || sc(d) < sc(0) + margin)) { fits = false; cand = null; cnt = 0; }
         }
-        if (cnt >= need && fits && !otherBlk && tgt < cur) {
+        if (restartHere && cnt >= need) { fits = true; }
+        if (cnt >= need && fits && !otherBlk && tgt < cur && !restartHere) {
           // ahead of the band inside a section: don't jump back, hold on the current bar until the band catches up
           hold = cur - tgt; cand = null; cnt = 0; hist = []; lastJump = t;
           events.push([t, '기다림 ' + Math.round(hold / 4) + '마디', ordInfo[cur].label]);
         } else if (cnt >= need && fits) {
-          cur = tgt; cand = null; cnt = 0; hist = []; lastJump = t;
+          cur = tgt; cand = null; cnt = 0; hist = []; lastJump = t; if (restartHere) startT = -99; // only one restart per start
           if (otherSong) { song = ordInfo[tgt].song; beatReset(t, 60 / songs[song].bpm); counted = t; }
           events.push([t, '위치 다시 잡음', ordInfo[cur].label]);
         }
