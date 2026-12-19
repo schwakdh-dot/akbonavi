@@ -184,7 +184,7 @@ function Tracker(songs, opts) {
   const B = { P: 0, base: 0, next: 0 };
   let cur = null, song = null, counted = 0, cand = null, cnt = 0, gcnt = 0, lastSong = opts.startSong ? opts.startSong - 1 : null, cpos = 0, ct = 0, ctime = 0;
   const lvlHist = [];
-  let startT = -99, idleFrames = 0, beatNo = 0, lastBack = -99, hold = 0, silentRun = 0, heardMusic = false, musicLvl = 0, qcnt = 0, stopped = null, lastJump = -99, ahead = 0, behind = 0, hist = [], prevBt = null, ext = {}, pend = null;
+  let lastT = 0, startT = -99, idleFrames = 0, beatNo = 0, lastBack = -99, hold = 0, silentRun = 0, heardMusic = false, musicLvl = 0, qcnt = 0, stopped = null, lastJump = -99, ahead = 0, behind = 0, hist = [], prevBt = null, ext = {}, pend = null;
   const chromaLog = []; // [t, X]
   const rmsHist = []; let rmsRef = 0.1, rmsFloor = 0.025;
   const events = [];
@@ -244,6 +244,7 @@ function Tracker(songs, opts) {
   };
 
   this.onChroma = function (t, X, rms) {
+    lastT = t;
     chromaLog.push([t, X]); if (chromaLog.length > 400) chromaLog.shift();
     // loud/quiet threshold adapts to the room: a fraction of the recent loud level
     rmsHist.push(rms); if (rmsHist.length > 1300) rmsHist.shift(); // last ~2 min
@@ -324,7 +325,8 @@ function Tracker(songs, opts) {
     beatUpdate(t);
     if (t >= B.next - 1e-9 && B.next > counted + 0.5 * B.P) {
       counted = B.next; let stepN = 1; beatNo++; (self.beats = self.beats || []).push(B.next);
-      if (prevBt !== null) { hist.push([cur, beatChroma(prevBt, t)]); if (hist.length > 8) hist.shift(); }
+      // the later part of the beat carries less of the previous chord's reverb
+      if (prevBt !== null) { hist.push([cur, beatChroma(prevBt + 0.4 * (t - prevBt), t)]); if (hist.length > 8) hist.shift(); }
       prevBt = t;
       if (hist.length >= 6) {
         const score = dl => { let sc = 0; for (const [c, v] of hist) { const o = c + dl; if (o >= songFirst[song] && o <= songLast[song]) sc += dot(TT[o], v); else sc -= 0.2; } return sc / hist.length; };
@@ -430,6 +432,19 @@ function Tracker(songs, opts) {
   this.events = events;
   this.blocks = blocks;
   this.start = function () { opts.startNow = true; };
+  // a person says where we are (tap on a bar): trust it, keep the tempo, and keep listening from there
+  this.setPosition = function (si, bi, bar) {
+    const key = si + ':' + bi; if (!(key in blkStart)) return false;
+    let o = -1; for (let j = blkStart[key]; j <= blkEnd[key]; j++) if (ordInfo[j].bar === bar && ordInfo[j].beat === 0) { o = j; break; }
+    if (o < 0) return false;
+    // put the sound model there too, so it doesn't pull the display back
+    alpha.fill(-Infinity); st.forEach((x, i) => { if (x.kind === 'beat' && ordl[i] >= o && ordl[i] < o + 1) alpha[i] = 0; });
+    const t = lastT;
+    if (song !== si) { song = si; beatReset(t, 60 / songs[si].bpm); counted = t; }
+    cur = o; hist = []; prevBt = null; hold = 0; cand = null; cnt = 0; lastJump = t; stopped = null; gcnt = 0; qcnt = 0; startT = -99;
+    events.push([t, '손으로 맞춤', ordInfo[o].label]);
+    return true;
+  };
   this._shift = function (d) { if (cur !== null) { cur = Math.min(Math.max(cur + d, songFirst[song]), songLast[song]); hist = []; } }; // test only
 }
 

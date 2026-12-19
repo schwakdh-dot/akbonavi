@@ -143,6 +143,11 @@ h2{font-size:17px;margin:0;line-height:1.3}
 #nxt{border:2.5px dashed #0071e3}
 #nxtTag{position:absolute;transform:translate(-100%,-100%);background:#0071e3;color:#fff;font:700 14px/22px 'Pretendard',sans-serif;padding:0 8px;border-radius:5px 5px 0 5px;white-space:nowrap}
 #band{background:rgba(0,113,227,.13);border-radius:3px}
+#pick{border:3px dashed #c46a00;background:rgba(255,159,10,.12)}
+#pickBar{position:absolute;left:50%;top:10px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;background:var(--bg);border-radius:14px;box-shadow:0 6px 24px rgba(0,0,0,.2);padding:8px 10px;z-index:4;white-space:nowrap}
+#pickBar[hidden]{display:none}
+#pickBar .btn{min-height:40px;font-size:15px;padding:0 14px}
+#pickTxt{font-size:14px;font-weight:600;padding:0 4px}
 #wait{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);max-width:92%;background:#1c1c1e;color:#fff;font-size:14px;padding:8px 16px;border-radius:20px;text-align:center}
 .formWrap{padding:8px 12px 6px;flex:none}
 #form{display:flex;gap:4px;height:40px}
@@ -181,14 +186,17 @@ h2{font-size:17px;margin:0;line-height:1.3}
       <div class="ov" id="cur" hidden></div>
       <div class="ov" id="nxt" hidden></div>
       <span id="nxtTag" hidden>다음</span>
+      <div class="ov" id="pick" hidden></div>
     </div></div>
     <div id="wait" hidden></div>
+    <div id="pickBar" hidden><span id="pickTxt"></span><button class="btn" id="pickOk">여기로 맞추기</button><button class="btn sec" id="pickNo">취소</button></div>
   </div>
   <div class="formWrap"><div id="form" aria-label="송폼 진행"></div></div>
   <div class="ctl" id="hostCtl" hidden>
     <button class="btn" id="listen">듣기 시작</button>
     <button class="btn sec" id="again">처음부터</button>
     <button class="btn sec" id="from2">2곡부터</button>
+    <button class="btn sec" id="autoBtn">자동 표시 끄기</button>
     <button class="btn sec" id="logBtn">기록</button>
     <span class="meta" id="micState">마이크 꺼짐</span>
     <span class="meta" id="vocState"></span>
@@ -358,9 +366,9 @@ function draw() {
   if (st.k !== 'play') {
     ['cur', 'band', 'nxt', 'nxtTag'].forEach(id => $(id).hidden = true);
     const w = $('wait'); w.hidden = false;
-    const txt = { idle: role === 'host' ? '「듣기 시작」을 누르면 마이크로 들어요' : '호스트가 듣기를 시작하면 따라가요', wait: '듣는 중 · 연주가 시작되면 따라가요', gap: '다음 곡을 기다리는 중', end: '연주가 끝났어요' };
+    const txt = { idle: role === 'host' ? '「듣기 시작」을 누르면 마이크로 들어요' : '호스트가 듣기를 시작하면 따라가요', wait: '듣는 중 · 연주가 시작되면 따라가요', gap: '다음 곡을 기다리는 중', end: '연주가 끝났어요', off: '자동 표시 꺼짐 · 마디를 눌러 위치를 맞추면 다시 켜져요', stale: '호스트와 연결이 끊겼어요 · 다시 연결 중' };
     w.textContent = txt[st.k] || '';
-    $('nowMain').textContent = { idle: '대기 중', wait: '연주 시작을 기다리는 중', gap: '곡 사이', end: '끝' }[st.k] || '';
+    $('nowMain').textContent = { idle: '대기 중', wait: '연주 시작을 기다리는 중', gap: '곡 사이', end: '끝', off: '자동 표시 꺼짐', stale: '연결 끊김' }[st.k] || '';
     $('nowSub').textContent = '';
     renderForm(st.si, null, st.k === 'end');
     return;
@@ -408,7 +416,7 @@ function newCode() { return String(Math.floor(1000 + Math.random() * 9000)); }
 function openRoom(tries = 0) {
   code = newCode();
   peer = new Peer(PREFIX + code, peerOpts());
-  peer.on('open', () => { setPill('방 ' + code); showInvite(); if (relay) relay.end(); relay = relayConnect(null, ok => { relayOk = ok; updateCount(); }); });
+  peer.on('open', () => { setPill('방 ' + code); showInvite(); if (relay) relay.end(); relay = relayConnect((tp, d, cl) => { if (tp === '__connected') { cl.subscribe(topicOf(code) + '/ctl'); return; } if (d && d.t === 'set') applySet(d.si, d.bar); }, ok => { relayOk = ok; updateCount(); }); });
   peer.on('error', e => {
     if (e.type === 'unavailable-id' && tries < 5) { peer.destroy(); openRoom(tries + 1); }
     else if (e.type === 'network' || e.type === 'server-error' || e.type === 'socket-error') setPill('방 연결 끊김', 'bad');
@@ -420,6 +428,7 @@ function openRoom(tries = 0) {
       conns.push(c); updateCount(); c.send({ t: 'init', cfg, state: S, seq, sid });
     });
     c.on('close', () => { conns = conns.filter(x => x !== c); updateCount(); });
+    c.on('data', d => { if (d && d.t === 'set') applySet(d.si, d.bar); });
     c.on('error', () => {});
   });
 }
@@ -473,9 +482,54 @@ function logFrame(t, p, rms) {
 $('logBtn').addEventListener('click', () => { $('logText').value = logLines.join('\n') || '아직 기록이 없어요. 「듣기 시작」 후에 쌓여요.'; $('logBox').hidden = false; });
 $('logClose').addEventListener('click', () => $('logBox').hidden = true);
 $('logCopy').addEventListener('click', async () => { try { await navigator.clipboard.writeText($('logText').value); $('logCopy').textContent = '복사됨'; } catch (e) { $('logText').select(); document.execCommand('copy'); $('logCopy').textContent = '복사됨'; } setTimeout(() => $('logCopy').textContent = '복사', 1500); });
+// ---- a person corrects the position: tap a bar, confirm (host or any player) ----
+let autoOff = false, pickSel = null, pickT = 0;
+function chooseBlock(si, bar) {
+  const form = FORMS[si], cands = form.map((b, i) => b.bars.includes(bar) ? i : -1).filter(i => i >= 0);
+  if (!cands.length) return -1;
+  if (S.k === 'play' && S.si === si) {
+    if (cands.includes(S.b)) return S.b;                           // same section: just a different bar
+    const fwd = cands.filter(i => i > S.b); if (fwd.length) return fwd[0]; // the next time this bar comes in the form
+    return cands[cands.length - 1];
+  }
+  return cands[0];
+}
+function applySet(si, bar) {
+  if (role !== 'host' || !tracker) return;
+  const bi = chooseBlock(si, bar); if (bi < 0) return;
+  if (!tracker.setPosition(si, bi, bar)) return;
+  autoOff = false; $('autoBtn').textContent = '자동 표시 끄기';
+  logLines.push(`★ 손으로 맞춤 · ${posTxt(si, bi, bar)}`);
+  onPos(tracker.position()); broadcast(true);
+}
+function barAt(si, px, py) {
+  for (const [fb, y0, y1, xs] of SONGS[si].systems) if (py >= y0 - 25 && py <= y1 + 12) for (let i = 0; i < xs.length - 1; i++) if (px >= xs[i] && px < xs[i + 1]) return fb + i;
+  return null;
+}
+$('stage').addEventListener('click', e => {
+  if (!role || shownSong < 0 || e.target.closest('#pickBar')) return;
+  const r = $('layer').getBoundingClientRect(), sc = r.width / 1287;
+  const bar = barAt(shownSong, (e.clientX - r.left) / sc, (e.clientY - r.top) / sc);
+  if (bar == null) return;
+  pickSel = { si: shownSong, bar }; place($('pick'), barBox(shownSong, bar));
+  $('pickTxt').textContent = `${shownSong + 1}곡 악보 ${bar}번 마디`; $('pickBar').hidden = false;
+  clearTimeout(pickT); pickT = setTimeout(hidePick, 6000);
+});
+function hidePick() { $('pick').hidden = true; $('pickBar').hidden = true; pickSel = null; }
+$('pickNo').addEventListener('click', hidePick);
+$('pickOk').addEventListener('click', () => {
+  if (!pickSel) return; const { si, bar } = pickSel; hidePick();
+  if (role === 'host') applySet(si, bar);
+  else { const m = { t: 'set', si, bar }; try { vConn && vConn.open && vConn.send(m); } catch (e) {} if (vRelay) vRelay.pub(topicOf(vCode) + '/ctl', m); toast('호스트에 위치를 보냈어요'); }
+});
+$('autoBtn').addEventListener('click', () => {
+  autoOff = !autoOff; $('autoBtn').textContent = autoOff ? '자동 표시 켜기' : '자동 표시 끄기';
+  if (autoOff) { S = { k: 'off', si: S.si }; draw(); broadcast(true); } else onPos(tracker.position());
+});
 function onPos(p) {
   const ev = tracker.events;
   while (seenEv < ev.length) { const [, kind, lab] = ev[seenEv++]; const m = kind === '물고 들어감' ? `${lab}로 물고 들어감` : kind === '한 마디 더' ? `${lab} 끝 한 마디 더` : ''; if (m) { toast(m); broadcastToast(m); } }
+  if (autoOff) return;
   let n;
   if (p.playing) n = { k: 'play', si: p.song, b: p.block, bar: p.bar };
   else if (p.song != null) n = p.song < SONGS.length - 1 ? { k: 'gap', si: p.song + 1 } : { k: 'end', si: p.song };
@@ -539,7 +593,7 @@ function applyMsg(d, via) {
   else if (d.t === 's') { S = d.state; draw(); }
   setPill('호스트와 연결됨' + (viaP2P ? '' : ' (중계)'), 'live');
 }
-setInterval(() => { if (role === 'player' && lastMsgAt && Date.now() - lastMsgAt > 8000) setPill('호스트 소식 없음 · 다시 연결 중', 'bad'); }, 2000);
+setInterval(() => { if (role === 'player' && lastMsgAt && Date.now() - lastMsgAt > 8000) { setPill('호스트 소식 없음 · 다시 연결 중', 'bad'); if (S.k !== 'stale') { S = { k: 'stale', si: S.si }; draw(); } } }, 2000); // never leave an old position on screen
 function startViewer(c) {
   role = 'player'; vCode = c; lastSeq = -1; lastMsgAt = 0; viaP2P = false;
   if (vRelay) vRelay.end();
