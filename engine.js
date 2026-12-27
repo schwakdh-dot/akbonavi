@@ -111,14 +111,14 @@ function Tracker(songs, opts) {
   const gapPre = add({ kind: 'gap', label: '시작 전', song: -1 });
   const blocks = []; const gapsAfter = [];
   songs.forEach((S, si) => {
-    const dwell = (60 / S.bpm) / FD;
+    const dwell = (60 / (S.bpm || 100)) / FD; // tempo not on the sheet: the beat clock measures it when the song starts
     S.form.forEach((b, bi) => {
       const first = st.length;
-      for (const bar of b.bars) {
+      b.bars.forEach((bar, idx) => {
         const chs = S.bars[bar]; const per = 4 / chs.length;
         for (let beat = 0; beat < 4; beat++) for (let k = 0; k < K; k++)
-          add({ kind: 'beat', song: si, block: bi, label: b.label, bar, beat, sub: k, chord: chs[Math.floor(beat / per)], dwell: dwell / K });
-      }
+          add({ kind: 'beat', song: si, block: bi, label: b.label, bar, idx, beat, sub: k, chord: chs[Math.floor(beat / per)], dwell: dwell / K });
+      });
       blocks.push({ song: si, bi, label: b.label, optional: !!b.optional, first, last: st.length - 1, bars: b.bars });
     });
     gapsAfter.push(add({ kind: 'gap', label: si < songs.length - 1 ? '곡 사이' : '끝', song: -1 }));
@@ -167,7 +167,7 @@ function Tracker(songs, opts) {
   gapsAfter.forEach((g, i) => { const nf = blocks.find(x => x.song === i + 1); if (nf) enter(g, nf.first); });
 
   // beat ordinals for the display layer
-  const keyOf = s => s.song + ':' + s.block + ':' + s.bar + ':' + s.beat;
+  const keyOf = s => s.song + ':' + s.block + ':' + s.idx + ':' + s.beat; // position in the section (a bar may repeat inside one)
   const ordIdx = new Map(); const ordInfo = []; const ordl = new Float64Array(N).fill(-1);
   st.forEach((s, i) => { if (s.kind !== 'beat') return; const k = keyOf(s); if (!ordIdx.has(k)) { ordIdx.set(k, ordInfo.length); ordInfo.push({ song: s.song, block: s.block, label: s.label, bar: s.bar, beat: s.beat, chord: s.chord }); } ordl[i] = ordIdx.get(k) + s.sub / K; });
   const TT = ordInfo.map(o => chordVec(o.chord));
@@ -195,12 +195,27 @@ function Tracker(songs, opts) {
     for (let i = env.length - 1; i >= 0; i--) { const [t, v] = env[i]; if (t < a) break; if (t <= b && v > best) { best = v; bt = t; } }
     return [bt, best / envNorm];
   }
-  function beatReset(t, P) { B.base = P; B.P = P; B.next = t + P; }
+  function beatReset(t, P) { B.base = P; B.P = P; B.next = t + P; B.wide = false; }
+  // beat period of a song: from the sheet, or measured from the last ~8 s of onsets when the sheet has none
+  function songPeriod(si) {
+    if (songs[si].bpm) return 60 / songs[si].bpm;
+    const n = Math.min(env.length, 700); if (n < 200) return 0.6;
+    const v = env.slice(env.length - n).map(e => e[1]), dt = (env[env.length - 1][0] - env[env.length - n][0]) / (n - 1);
+    const m = v.reduce((a, b) => a + b, 0) / n, x = v.map(a => a - m);
+    let best = 0, bestP = 0.6;
+    for (let bpm = 60; bpm <= 170; bpm += 1) {
+      const lag = 60 / bpm / dt; const l0 = Math.floor(lag), f = lag - l0; let c = 0;
+      for (let i = l0 + 1; i < n; i++) c += x[i] * (x[i - l0] * (1 - f) + x[i - l0 - 1] * f);
+      c *= Math.exp(-0.5 * (Math.log(bpm / 100) / 0.4) ** 2); // mild preference for usual worship tempos
+      if (c > best) { best = c; bestP = 60 / bpm; }
+    }
+    return bestP;
+  }
   function beatUpdate(t) {
     const win = 0.2 * B.P;
     while (t >= B.next + win) {
       const [pt, pv] = envPeak(B.next - win, B.next + win);
-      if (pt !== null && pv > 0.35) { const e = pt - B.next; B.P = Math.min(Math.max(B.P + 0.15 * e, B.base * 0.92), B.base * 1.08); B.next += 0.5 * e + B.P; }
+      if (pt !== null && pv > 0.35) { const e = pt - B.next; const lo = songs[song] && !songs[song].bpm ? 0.85 : 0.92, hi = songs[song] && !songs[song].bpm ? 1.15 : 1.08; B.P = Math.min(Math.max(B.P + 0.15 * e, B.base * lo), B.base * hi); B.next += 0.5 * e + B.P; }
       else B.next += B.P;
       return;
     }
@@ -319,7 +334,7 @@ function Tracker(songs, opts) {
       const need = justStopped ? 6 : (lastSong !== null && s.song !== lastSong) ? (firstBars ? 6 : 18) : (opts.startNow ? 4 : 14);
       // the music must actually move forward at roughly the sheet tempo, not sit on one chord
       const moved = raw - cpos, expect = (t - ct) / (60 / songs[s.song].bpm);
-      if (cnt >= need && moved >= 0.5 * expect) { stopped = null; hold = 0; startT = t; song = s.song; cur = Math.round(raw); beatReset(t, 60 / songs[song].bpm); counted = t; cand = null; cnt = 0; hist = []; prevBt = null; events.push([t, '시작', ordInfo[cur].label]); }
+      if (cnt >= need && moved >= 0.5 * expect) { stopped = null; hold = 0; startT = t; song = s.song; cur = Math.round(raw); beatReset(t, songPeriod(song)); counted = t; cand = null; cnt = 0; hist = []; prevBt = null; events.push([t, '시작', ordInfo[cur].label]); }
       return;
     }
     beatUpdate(t);
@@ -391,7 +406,7 @@ function Tracker(songs, opts) {
           events.push([t, '기다림 ' + Math.round(hold / 4) + '마디', ordInfo[cur].label]);
         } else if (cnt >= need && fits) {
           cur = tgt; cand = null; cnt = 0; hist = []; lastJump = t; if (restartHere) startT = -99; // only one restart per start
-          if (otherSong) { song = ordInfo[tgt].song; beatReset(t, 60 / songs[song].bpm); counted = t; }
+          if (otherSong) { song = ordInfo[tgt].song; beatReset(t, songPeriod(song)); counted = t; }
           events.push([t, '위치 다시 잡음', ordInfo[cur].label]);
         }
       } else { cand = null; cnt = 0; }
@@ -440,7 +455,7 @@ function Tracker(songs, opts) {
     // put the sound model there too, so it doesn't pull the display back
     alpha.fill(-Infinity); st.forEach((x, i) => { if (x.kind === 'beat' && ordl[i] >= o && ordl[i] < o + 1) alpha[i] = 0; });
     const t = lastT;
-    if (song !== si) { song = si; beatReset(t, 60 / songs[si].bpm); counted = t; }
+    if (song !== si) { song = si; beatReset(t, songPeriod(si)); counted = t; }
     cur = o; hist = []; prevBt = null; hold = 0; cand = null; cnt = 0; lastJump = t; stopped = null; gcnt = 0; qcnt = 0; startT = -99;
     events.push([t, '손으로 맞춤', ordInfo[o].label]);
     return true;
